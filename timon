@@ -3,6 +3,7 @@
 #
 #   timon             abre la aplicación de escritorio
 #   timon terminal    abre directo en terminal a pantalla completa
+#   timon personalizar abre el panel de apariencia
 #   timon estado      dependencias, servicios y memoria
 #   timon parar       cierra la aplicación (y el servidor web si está activo)
 #   timon web         abre la versión web opcional en el navegador
@@ -53,7 +54,7 @@ abrir_web() {
 
 memoria_nativa() {
   local pid rss mayor=0 elegido=""
-  for pid in $(pgrep -f "timon-gtk.py" 2>/dev/null); do
+  for pid in $(pgrep -f "^python3 .*timon-gtk.py" 2>/dev/null); do
     rss="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')"
     if [ -n "$rss" ] && [ "$rss" -gt "$mayor" ] 2>/dev/null; then
       mayor="$rss"; elegido="$pid"
@@ -79,6 +80,13 @@ case "${1:-abrir}" in
       exit 1
     fi
     exec python3 "$NATIVO" --enfoque
+    ;;
+  personalizar | apariencia | tema)
+    if ! dependencias_nativas; then
+      echo "Faltan python3-gi y gir1.2-vte-2.91." >&2
+      exit 1
+    fi
+    exec python3 "$NATIVO" --personalizar
     ;;
   web)
     case "${2:-abrir}" in

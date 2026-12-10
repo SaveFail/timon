@@ -215,3 +215,44 @@ scrollbar slider:hover { background: #4a382d; }
 dialog, dialog .dialog-action-area { background: #1b1512; color: #efe3d0; }
 dialog .title { color: #f4ead8; }
 .rotulo { color: #a08a73; font-size: 10px; letter-spacing: .6px; }
+
+/* Notificación de tareas y decisiones */
+.notificacion {
+  background-color: rgba(28, 22, 19, .94);
+  border: 1px solid #4a382d;
+  border-radius: 11px;
+  padding: 9px 10px 8px;
+  box-shadow: 0 18px 36px -18px #000;
+}
+.notif-titulo { font-size: 9px; letter-spacing: 1.4px; }
+.notif-fila {
+  background-color: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 4px;
+  box-shadow: none;
+}
+.notif-fila:hover { background-color: rgba(255, 255, 255, .05); }
+.notif-hecha { padding: 3px 4px; }
+.decision {
+  background-color: #2c0708;
+  border: 1px solid rgba(193, 154, 91, .35);
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+.decision-pregunta { font-size: 11.5px; color: #f4ead8; }
+.notif-opcion {
+  font-size: 10px;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+
+/* Cabeceras de la vista dividida */
+.split-cab { border-bottom: 1px solid #2f241d; }
+.split-titulo { font-size: 10px; letter-spacing: .6px; }
+
+headerbar button.activo {
+  background-color: rgba(255, 255, 255, .09);
+  color: #e2c48d;
+  border-radius: 7px;
+}

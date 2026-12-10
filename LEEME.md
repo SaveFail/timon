@@ -27,11 +27,29 @@ Con el lanzador del menú se abre igual. La app no usa navegador.
 
 - `Ctrl+Shift+T` abre otra pestaña. La × de la pestaña la cierra.
 - `Ctrl+PageUp/PageDown` o `Alt+←/→` cambian de pestaña.
+- **Dos terminales juntas**: `Ctrl+Shift+D` o el botón de la cabecera. Se
+  dividen en horizontal o vertical; en pantalla completa se ven las dos.
+- **Barra lateral**: `Ctrl+B` o el botón de menú para ocultarla y recuperarla.
 - **Pantalla completa**: `Ctrl+Shift+F` o `F11`. Desaparecen rail, cabecera,
   pestañas y título. Se sale con el botón flotante «Salir» o el mismo atajo.
 - Los procesos que dejes abiertos se terminan al cerrar la app.
 
-## 4. Tareas
+## 4. Personalizar
+
+La paleta de la cabecera (o `timon personalizar`) abre el panel de apariencia:
+
+- Temas de un clic: Timón, Noche, Papel y Contraste.
+- Colores de fondo, tarjetas, texto, acento y terminal.
+- Letra y tamaño de la interfaz y de la terminal.
+- Paleta de sintaxis del terminal.
+- Densidad, ancho y lado de la barra lateral, y si se muestra.
+- Pestañas o dos terminales juntas (horizontal/vertical).
+- Imagen para la barra lateral.
+- Vista previa en el panel y en la ventana.
+
+Los cambios se aplican al momento y se guardan en `data/config.json`.
+
+## 5. Tareas
 
 - Escribe y pulsa Enter, o el botón **Añadir**.
 - El círculo de la izquierda la marca como hecha; se tacha y pasa a «cerradas».
@@ -40,21 +58,26 @@ Con el lanzador del menú se abre igual. La app no usa navegador.
 - Los pasos se marcan desde la propia tarjeta; el progreso se actualiza solo.
 - Todo se guarda en `data/tareas.json`.
 
-## 5. IA local
+Abajo a la izquierda hay un **aviso de tareas**: las abiertas permanecen, las
+terminadas desaparecen a los 30 segundos. Si la IA termina con una pregunta,
+aparece ahí con botones para responder en el momento; **Abrir** lleva a la
+pantalla de la IA con la pregunta preparada.
+
+## 6. IA local
 
 - La pestaña **IA local** usa Ollama en `127.0.0.1:11434`.
 - Si está parado: `docker start ollama` o `ollama serve`.
 - El selector se llena con `ollama list`.
 - Las respuestas con viñetas muestran **Añadir N tareas**.
 
-## 6. OpenCode
+## 7. OpenCode
 
 - La pestaña **OpenCode** lee las sesiones de `127.0.0.1:49374` con la clave de
   `~/.config/opencode/service.json`.
 - **Abrir** crea una pestaña con `opencode --session` en la carpeta de la sesión.
 - **Nueva sesión** abre `opencode` en tu carpeta personal.
 
-## 7. Dictado
+## 8. Dictado
 
 - El micrófono de la cabecera, del campo de tareas o de la IA graba con
   `pw-record`/`arecord`.
@@ -63,7 +86,7 @@ Con el lanzador del menú se abre igual. La app no usa navegador.
   que usaste; si no hay campo, se copia al portapapeles.
 - Modelo: `small` por defecto. Se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 
-## 8. Versión web opcional
+## 9. Versión web opcional
 
 Para compartir una terminal por enlace o dictar con Google:
 
@@ -74,7 +97,7 @@ timon web parar
 
 No hace falta para la app nativa.
 
-## 9. Si algo falla
+## 10. Si algo falla
 
 | Síntoma | Causa probable |
 | --- | --- |
@@ -84,7 +107,7 @@ No hace falta para la app nativa.
 | El micrófono no graba | Revisa `pw-record`/`arecord` y los permisos de audio |
 | Quiero empezar de cero en tareas | Cierra la app y borra `data/tareas.json` |
 
-## 10. Desinstalar
+## 11. Desinstalar
 
 ```bash
 rm ~/.local/bin/timon

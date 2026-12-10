@@ -30,6 +30,22 @@ comprobar("respeta correos", mod.corregir_dictado("escribe a carlos@timon.com"),
 comprobar("corrige marcas", mod.corregir_dictado("abre timon y opencode"), "Abre Timón y OpenCode")
 comprobar("espacia comas", mod.corregir_dictado("hola,que tal"), "Hola, que tal")
 
+comprobar("detecta pregunta", mod.extraer_decision("¿Quieres que lo haga?")[0], "¿Quieres que lo haga?")
+comprobar("sin pregunta", mod.extraer_decision("Todo listo"), None)
+comprobar("opciones numeradas", mod.extraer_decision("¿Qué elijo?\n1. Opción A\n2. Opción B")[1], ["Opción A", "Opción B"])
+
+mod.DECISIONES = Path(os.environ["TIMON_DATOS"]) / "decisiones.json"
+mod.guardar_decisiones([{"id": "d1", "pregunta": "¿Sigo?", "opciones": ["Sí", "No"]}])
+comprobar("lee decisión", len(mod.cargar_decisiones()), 1)
+mod.guardar_decisiones([{"id": "d1", "pregunta": "¿Sigo?", "opciones": ["Sí", "No"], "respuesta": "Sí"}])
+comprobar("oculta respondida", len(mod.cargar_decisiones()), 0)
+
+mod.CONFIG = Path(os.environ["TIMON_DATOS"]) / "config.json"
+mod.guardar_config({**mod.CFG_DEFECTO, "fondo": "#123456", "tam_ui": 15})
+cfg = mod.cargar_config()
+comprobar("guarda configuración", cfg["fondo"], "#123456")
+comprobar("conserva el resto", cfg["texto"], mod.CFG_DEFECTO["texto"])
+
 tareas = mod.leer_tareas()
 comprobar("siembra una tarea", len(tareas), 1)
 nueva = mod.normalizar_tarea({"titulo": "Prueba", "proyecto": "Test", "pasos": ["uno", "dos"]})
@@ -44,5 +60,5 @@ try:
 except ValueError:
     comprobar("rechaza título vacío", "ValueError", "ValueError")
 
-print(f"\n  {9 - fallos} pasan · {fallos} fallan")
+print(f"\n  {16 - fallos} pasan · {fallos} fallan")
 sys.exit(1 if fallos else 0)

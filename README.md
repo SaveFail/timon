@@ -14,6 +14,9 @@ navegador, sin Electron y sin servidores de por medio.
   `vim`, `htop`, `ssh`, colores y TUI funcionan igual que en una consola.
 - **Pestañas** para varias terminales, cerrar cada una y crear otras con
   `Ctrl+Shift+T`.
+- **Dos terminales a la vez**: modo dividido en horizontal o vertical. En
+  pantalla completa se ven las dos a la vez.
+- **Barra lateral plegable** con `Ctrl+B` o el botón del menú.
 - **Pantalla completa** con `F11` o `Ctrl+Shift+F`: desaparecen el rail, la
   cabecera, las pestañas y el título; queda la terminal sola. Se sale con el
   botón flotante o el mismo atajo.
@@ -25,6 +28,12 @@ navegador, sin Electron y sin servidores de por medio.
   viñetas se convierten en tareas con un botón.
 - **Dictado local**: graba con el micrófono y transcribe con Whisper; el texto
   corregido se inserta en el campo que estabas usando o se copia al portapapeles.
+- **Personalización en vivo**: colores, tipografías, tamaños, densidad, ancho de
+  la barra, imagen de la barra, paleta del terminal y distribución. Todo con
+  vista previa y guardado automático.
+- **Aviso de tareas** abajo a la izquierda: pendientes y en curso siempre;
+  terminadas durante 30 segundos. Las preguntas de la IA se responden ahí mismo
+  con botones; las decisiones complejas se abren en su pantalla.
 
 ## Lo que no hace
 
@@ -35,6 +44,9 @@ navegador, sin Electron y sin servidores de por medio.
 - No hay usuarios ni contraseñas: es una app de escritorio para tu equipo.
 - El dictado es local (Whisper). El dictado con Google solo existe en la
   versión web opcional.
+- La personalización cambia colores, letras, densidades, barra y división de
+  terminales; no es un editor de arrastrar y soltar cada panel a cualquier sitio.
+- El aviso de tareas se oculta en pantalla completa para no tapar las terminales.
 
 ## Requisitos
 
@@ -74,10 +86,46 @@ También se puede arrancar sin instalar: `./run.sh`.
 | --- | --- |
 | `Ctrl` + `Shift` + `T` | Nueva terminal |
 | `Ctrl` + `Shift` + `W` | Cerrar la terminal actual |
+| `Ctrl` + `Shift` + `D` | Dos terminales juntas (dividir o volver a pestañas) |
+| `Ctrl` + `B` | Ocultar o mostrar la barra lateral |
 | `Ctrl` + `Shift` + `F` o `F11` | Pantalla completa (entrar o salir) |
 | `Alt` + `1…4` | Terminal, Tareas, IA, OpenCode |
 | `Ctrl` + `Page Up/Down` | Cambiar de pestaña |
 | `Alt` + `←/→` | Cambiar de pestaña (también a pantalla completa) |
+
+## Personalización
+
+El botón de la paleta en la cabecera (o `timon personalizar`) abre un panel que
+se aplica **al momento**:
+
+- Temas de un clic: Timón, Noche, Papel y Contraste.
+- Colores de fondo, tarjetas, texto, acento, vino, botones y terminal.
+- Tipografía y tamaño de la interfaz y de la terminal.
+- Paleta de sintaxis del terminal: Timón, Gruvbox, Solarized o Claro.
+- Densidad, ancho y lado de la barra lateral, y si se muestra.
+- Distribución: pestañas, dos terminales lado a lado o arriba/abajo.
+- Imagen de la barra lateral (se oscurece para mantener la lectura).
+- Vista previa dentro del panel y en la propia ventana.
+
+La configuración se guarda en `data/config.json` y se conserva entre sesiones.
+No hay que reiniciar.
+
+## Aviso de tareas y decisiones
+
+Abajo a la izquierda aparece un aviso pequeño con las tareas abiertas (las que
+están en curso con punto de latón) y las recién terminadas. Las terminadas
+desaparecen a los **30 segundos**; los datos siguen en Tareas.
+
+Cuando la IA termina con una pregunta, la pregunta aparece en ese aviso con
+botones (Sí/No o las opciones que haya dado). Al pulsar una, la respuesta se
+envía a la IA. Si la decisión es compleja, **Abrir** lleva a IA con la pregunta
+preparada. Otras herramientas pueden dejar preguntas en `data/decisiones.json`
+con este formato:
+
+```json
+[{"id": "d1", "pregunta": "¿Aplico el cambio?", "opciones": ["Sí", "No"],
+  "vista": "ia", "origen": "externo"}]
+```
 
 ## Consumo
 
@@ -89,6 +137,8 @@ La versión web, si se abre con `timon web`, sí usa el navegador.
 
 - `data/tareas.json`: tareas, pasos, proyectos y notas. Es el mismo archivo que
   usa la versión web, así que las tareas se comparten.
+- `data/config.json`: apariencia, tipografías, barra y distribución.
+- `data/decisiones.json`: preguntas pendientes que alimentan el aviso.
 - Las grabaciones de dictado van a un archivo temporal que se borra al
   transcribir.
 
@@ -108,8 +158,8 @@ No es necesaria para la aplicación nativa.
 ## Cómo está hecho
 
 ```
-timon-gtk.py       la aplicación (GTK3, VTE, tareas, IA y dictado)
-timon-gtk.css      el tema oscuro cálido
+timon-gtk.py       la aplicación (GTK3, VTE, tareas, IA, dictado y avisos)
+timon-gtk.css      el tema base; encima se aplica data/config.json
 timon              el comando de terminal
 instalar.sh        tipografías, comando y lanzadores
 servidor.py        la versión web opcional

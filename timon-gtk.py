@@ -52,10 +52,92 @@ SISTEMA_IA = (
     "devuelve solo una lista de pasos, una por línea, empezando por '- '."
 )
 
-COLORES_TERMINAL = [
-    "#1d1612", "#cf7a63", "#a2c28b", "#d9b77c", "#93aec9", "#c99fba", "#93c5bf", "#e8ddc9",
-    "#766250", "#e5907a", "#bcd9a5", "#ecd3a4", "#aec9e2", "#ddb7d0", "#aedcd6", "#fff7ea",
-]
+CONFIG = DATOS / "config.json"
+CFG_DEFECTO = {
+    "fondo": "#1b1512", "superficie": "#241c17", "borde": "#33261f",
+    "texto": "#efe3d0", "tenue": "#a08a73", "acento": "#c19a5b",
+    "vino": "#500000", "boton": "#2a211c",
+    "terminal_fondo": "#17110e", "terminal_texto": "#e8ddc9",
+    "fuente_ui": "Poppins", "tam_ui": 13,
+    "fuente_term": "JetBrains Mono", "tam_term": 11,
+    "densidad": "normal", "sidebar": 214, "sidebar_visible": True,
+    "sidebar_lado": "izquierda",
+    "dividida": False, "dividida_vertical": False,
+    "imagen_rail": "", "paleta": "timon",
+}
+
+PRESETS = {
+    "timon": {clave: CFG_DEFECTO[clave] for clave in (
+        "fondo", "superficie", "borde", "texto", "tenue", "acento", "vino",
+        "boton", "terminal_fondo", "terminal_texto", "paleta")},
+    "noche": {"fondo": "#0f1115", "superficie": "#171a21", "borde": "#2a3140",
+              "texto": "#e6e9ef", "tenue": "#8a93a5", "acento": "#7aa2f7",
+              "vino": "#1f2a44", "boton": "#1c212b", "terminal_fondo": "#0b0e14",
+              "terminal_texto": "#d7dce6", "paleta": "solar"},
+    "papel": {"fondo": "#f4eee3", "superficie": "#fffdf8", "borde": "#d8cbb6",
+              "texto": "#241a16", "tenue": "#756657", "acento": "#8a6a3a",
+              "vino": "#500000", "boton": "#ece3d3", "terminal_fondo": "#fffdf8",
+              "terminal_texto": "#241a16", "paleta": "claro"},
+    "contraste": {"fondo": "#000000", "superficie": "#111111", "borde": "#444444",
+                  "texto": "#ffffff", "tenue": "#c9c9c9", "acento": "#ffd479",
+                  "vino": "#5a0000", "boton": "#1a1a1a", "terminal_fondo": "#000000",
+                  "terminal_texto": "#ffffff", "paleta": "timon"},
+}
+
+PALETAS = {
+    "timon": ["#1d1612", "#cf7a63", "#a2c28b", "#d9b77c", "#93aec9", "#c99fba", "#93c5bf", "#e8ddc9",
+              "#766250", "#e5907a", "#bcd9a5", "#ecd3a4", "#aec9e2", "#ddb7d0", "#aedcd6", "#fff7ea"],
+    "gruvbox": ["#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#ebdbb2",
+                "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#fbf1c7"],
+    "solar": ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5",
+              "#586e75", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"],
+    "claro": ["#2b2823", "#b3261e", "#3f6b2f", "#8a6d1a", "#2f5f8a", "#7a3f74", "#2f6f6a", "#f4eee3",
+              "#6f6255", "#c0483f", "#557a3f", "#a88a3a", "#4a7aa8", "#9a5a92", "#4a8a84", "#fffdf8"],
+}
+
+COLORES_TERMINAL = PALETAS["timon"]
+
+
+def cargar_config() -> dict:
+    cfg = dict(CFG_DEFECTO)
+    try:
+        guardado = json.loads(CONFIG.read_text("utf-8"))
+        if isinstance(guardado, dict):
+            cfg.update({k: v for k, v in guardado.items() if k in CFG_DEFECTO})
+    except Exception:
+        pass
+    return cfg
+
+
+def guardar_config(cfg: dict) -> None:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    temporal = CONFIG.with_suffix(".tmp")
+    temporal.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), "utf-8")
+    os.replace(temporal, CONFIG)
+
+
+DECISIONES = DATOS / "decisiones.json"
+
+
+def cargar_todas_decisiones() -> list[dict]:
+    try:
+        datos = json.loads(DECISIONES.read_text("utf-8"))
+        if isinstance(datos, list):
+            return [d for d in datos if isinstance(d, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def cargar_decisiones() -> list[dict]:
+    return [d for d in cargar_todas_decisiones() if not d.get("respuesta")]
+
+
+def guardar_decisiones(decisiones: list[dict]) -> None:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    temporal = DECISIONES.with_suffix(".tmp")
+    temporal.write_text(json.dumps(decisiones, ensure_ascii=False, indent=1), "utf-8")
+    os.replace(temporal, DECISIONES)
 
 
 def ahora() -> float:
@@ -170,6 +252,26 @@ def corregir_dictado(texto: str) -> str:
     return s
 
 
+def extraer_decision(texto: str):
+    if "?" not in texto:
+        return None
+    preguntas = re.findall(r"¿[^?]{4,220}\?", texto)
+    if not preguntas:
+        ultima = [linea.strip() for linea in texto.splitlines() if "?" in linea]
+        if not ultima:
+            return None
+        preguntas = [ultima[-1][-220:]]
+    pregunta = preguntas[-1].strip()
+    opciones = []
+    for linea in texto.splitlines():
+        m = re.match(r"^\s*(\d+)[.)]\s+(.+)$", linea)
+        if m:
+            opciones.append(m.group(2).strip()[:80])
+    if len(opciones) < 2:
+        opciones = ["Sí", "No"]
+    return pregunta, opciones[:3]
+
+
 def clave_opencode() -> str | None:
     try:
         return json.loads(OPENCODE_CONFIG.read_text("utf-8")).get("password")
@@ -263,6 +365,14 @@ def etiqueta(texto: str = "", clase: str | None = None, xalign: float = 0.0) -> 
     return lbl
 
 
+def icono_disponible(nombres: list[str], reserva: str = "image-missing-symbolic") -> str:
+    tema = Gtk.IconTheme.get_default()
+    for nombre in nombres:
+        if tema.has_icon(nombre):
+            return nombre
+    return reserva
+
+
 def icono_boton(nombre: str, tooltip: str) -> Gtk.Button:
     boton = Gtk.Button()
     boton.set_image(Gtk.Image.new_from_icon_name(nombre, Gtk.IconSize.BUTTON))
@@ -286,8 +396,12 @@ class Ventana(Gtk.ApplicationWindow):
                 self.set_icon_from_file(str(icono))
             except Exception:
                 pass
+        self.cfg = cargar_config()
         self.tareas = leer_tareas()
         self.terminales: list[dict] = []
+        self.paneles_split: list[dict] = []
+        self.paned: Gtk.Paned | None = None
+        self._dialogo_personalizar = None
         self.botones_nav: dict[str, Gtk.Button] = {}
         self.vista = "terminal"
         self.completo = False
@@ -308,8 +422,12 @@ class Ventana(Gtk.ApplicationWindow):
             self.nueva_terminal()
         GLib.timeout_add(800, self._actualizar_estado)
         GLib.timeout_add_seconds(40, self._actualizar_estado)
+        GLib.timeout_add_seconds(5, self._refrescar_notificacion)
         self.recargar_tareas()
         self.cargar_modelos()
+        self.aplicar_config()
+        if self.cfg.get("dividida"):
+            self.alternar_dividida(True)
 
     # ── armazón ──────────────────────────────────────────────
     def _construir(self):
@@ -318,6 +436,28 @@ class Ventana(Gtk.ApplicationWindow):
         self.hb.set_title("Timón")
         self.hb.set_subtitle("Terminal")
         self.set_titlebar(self.hb)
+
+        self.proveedor_cfg = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.proveedor_cfg,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+        self.bt_rail = icono_boton(icono_disponible(["sidebar-show-symbolic", "open-menu-symbolic"]),
+                                   "Ocultar o mostrar la barra lateral")
+        self.bt_rail.connect("clicked", lambda *_: self.alternar_rail())
+        self.hb.pack_start(self.bt_rail)
+
+        self.bt_personalizar = icono_boton(
+            icono_disponible(["preferences-desktop-theme-symbolic", "applications-graphics-symbolic"]),
+            "Personalizar la interfaz")
+        self.bt_personalizar.connect("clicked", lambda *_: self.abrir_personalizar())
+        self.hb.pack_end(self.bt_personalizar)
+
+        self.bt_dividir = icono_boton(
+            icono_disponible(["view-dual-symbolic", "view-grid-symbolic", "view-restore-symbolic"]),
+            "Dos terminales juntas (Ctrl+Shift+D)")
+        self.bt_dividir.connect("clicked", lambda *_: self.alternar_dividida())
+        self.hb.pack_end(self.bt_dividir)
 
         self.mic = icono_boton("audio-input-microphone-symbolic", "Dictar con Whisper local")
         self.mic.connect("clicked", lambda *_: self.alternar_dictado())
@@ -383,6 +523,22 @@ class Ventana(Gtk.ApplicationWindow):
         self.boton_salir.connect("clicked", lambda *_: self.alternar_completo(False))
         self.overlay.add_overlay(self.boton_salir)
 
+        self.notif = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        con_estilo(self.notif, "notificacion")
+        self.notif.set_halign(Gtk.Align.START)
+        self.notif.set_valign(Gtk.Align.END)
+        self.notif.set_margin_start(14)
+        self.notif.set_margin_bottom(14)
+        self.notif.set_size_request(286, -1)
+        self.notif_titulo = Gtk.Label()
+        self.notif_titulo.set_xalign(0)
+        con_estilo(self.notif_titulo, "notif-titulo")
+        self.notif.pack_start(self.notif_titulo, False, False, 0)
+        self.notif_cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        self.notif.pack_start(self.notif_cuerpo, False, False, 0)
+        self.overlay.add_overlay(self.notif)
+        self.notif.hide()
+
         self.aviso = Gtk.Label(label="")
         self.aviso.set_xalign(0)
         self.aviso.set_margin_start(16)
@@ -399,6 +555,8 @@ class Ventana(Gtk.ApplicationWindow):
         derecha.pack_start(self.aviso_reveal, False, False, 0)
 
         caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.caja_principal = caja
+        self.derecha = derecha
         caja.pack_start(self.rail, False, False, 0)
         caja.pack_start(derecha, True, True, 0)
         self.add(caja)
@@ -445,42 +603,47 @@ class Ventana(Gtk.ApplicationWindow):
         elif vista == "opencode":
             self.cargar_sesiones()
         elif vista == "terminal":
-            self._enfocar_terminal()
+            if self.stack_terminal.get_visible_child_name() == "dividida":
+                self._enfocar_split()
+            else:
+                self._enfocar_terminal()
 
     # ── terminal ─────────────────────────────────────────────
     def _vista_terminal(self) -> Gtk.Widget:
+        self.stack_terminal = Gtk.Stack()
+        self.stack_terminal.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack_terminal.set_transition_duration(120)
         self.notebook = Gtk.Notebook()
         self.notebook.set_scrollable(True)
         self.notebook.set_show_border(False)
         con_estilo(self.notebook, "terminales")
+        self.stack_terminal.add_named(self.notebook, "pestanas")
         caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        caja.pack_start(self.notebook, True, True, 0)
+        caja.pack_start(self.stack_terminal, True, True, 0)
         return caja
 
-    def nueva_terminal(self, titulo: str = "Shell", cwd: str | None = None,
-                       argv: list[str] | None = None):
-        cwd = cwd if cwd and os.path.isdir(cwd) else str(CASA)
-        if argv is None:
-            argv = [os.environ.get("SHELL") or "/bin/bash"]
-        term = Vte.Terminal()
-        term.set_font(Pango.FontDescription("JetBrains Mono 11"))
-        term.set_scrollback_lines(12000)
-        term.set_cursor_blink_mode(Vte.CursorBlinkMode.ON)
-        term.set_cursor_shape(Vte.CursorShape.IBEAM)
-        fg = Gdk.RGBA(); fg.parse("#e8ddc9")
-        bg = Gdk.RGBA(); bg.parse("#17110e")
+    def _estilo_vte(self, term):
+        term.set_font(Pango.FontDescription(f"{self.cfg['fuente_term']} {self.cfg['tam_term']}"))
+        fg = Gdk.RGBA(); fg.parse(self.cfg["terminal_texto"])
+        bg = Gdk.RGBA(); bg.parse(self.cfg["terminal_fondo"])
         paleta = []
-        for color in COLORES_TERMINAL:
+        for color in PALETAS.get(self.cfg.get("paleta"), PALETAS["timon"]):
             c = Gdk.RGBA(); c.parse(color); paleta.append(c)
         term.set_colors(fg, bg, paleta)
         term.set_color_foreground(fg)
         term.set_color_background(bg)
-        cursor = Gdk.RGBA(); cursor.parse("#c19a5b")
+        cursor = Gdk.RGBA(); cursor.parse(self.cfg["acento"])
         try:
             term.set_color_cursor(cursor)
         except Exception:
             pass
 
+    def _crear_vte(self, cwd: str, argv: list[str]):
+        term = Vte.Terminal()
+        term.set_scrollback_lines(12000)
+        term.set_cursor_blink_mode(Vte.CursorBlinkMode.ON)
+        term.set_cursor_shape(Vte.CursorShape.IBEAM)
+        self._estilo_vte(term)
         entorno = dict(os.environ)
         entorno["TERM"] = "xterm-256color"
         entorno["COLORTERM"] = "truecolor"
@@ -493,8 +656,17 @@ class Ventana(Gtk.ApplicationWindow):
                              GLib.SpawnFlags.DEFAULT, None, None, -1, None, None, None)
         except Exception as error:
             self.avisar(f"No pude abrir la terminal: {error}", malo=True)
-            return
+            return None
+        return term
 
+    def nueva_terminal(self, titulo: str = "Shell", cwd: str | None = None,
+                       argv: list[str] | None = None):
+        cwd = cwd if cwd and os.path.isdir(cwd) else str(CASA)
+        if argv is None:
+            argv = [os.environ.get("SHELL") or "/bin/bash"]
+        term = self._crear_vte(cwd, argv)
+        if term is None:
+            return None
         caja_tab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
         etiqueta_tab = Gtk.Label(label=titulo)
         caja_tab.pack_start(etiqueta_tab, False, False, 0)
@@ -512,11 +684,71 @@ class Ventana(Gtk.ApplicationWindow):
         cerrar.connect("clicked", lambda *_: self.cerrar_terminal(registro))
         term.connect("child-exited", lambda *_: self._terminal_terminada(registro))
         term.show()
+        self.stack_terminal.set_visible_child_name("pestanas")
         self.notebook.set_current_page(pagina)
         term.grab_focus()
         if self.completo:
             self.notebook.set_show_tabs(False)
         return registro
+
+    def _crear_paneles_split(self):
+        if self.paned is not None:
+            return
+        orientacion = (Gtk.Orientation.VERTICAL if self.cfg.get("dividida_vertical")
+                       else Gtk.Orientation.HORIZONTAL)
+        self.paned = Gtk.Paned.new(orientacion)
+        for indice in range(2):
+            caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            cab.set_margin_start(10)
+            cab.set_margin_top(5)
+            cab.set_margin_bottom(3)
+            etiqueta = Gtk.Label(label=f"Terminal {indice + 1}")
+            etiqueta.set_xalign(0)
+            con_estilo(etiqueta, "split-titulo")
+            cab.pack_start(etiqueta, False, False, 0)
+            con_estilo(cab, "split-cab")
+            term = self._crear_vte(str(CASA), [os.environ.get("SHELL") or "/bin/bash"])
+            if term is None:
+                return
+            caja.pack_start(cab, False, False, 0)
+            caja.pack_start(term, True, True, 0)
+            if indice == 0:
+                self.paned.pack1(caja, True, False)
+            else:
+                self.paned.pack2(caja, True, False)
+            self.paneles_split.append({"caja": caja, "cab": cab, "term": term, "etiqueta": etiqueta})
+        self.stack_terminal.add_named(self.paned, "dividida")
+
+    def alternar_dividida(self, estado: bool | None = None):
+        nuevo = (self.stack_terminal.get_visible_child_name() != "dividida") if estado is None else bool(estado)
+        if not nuevo and self.paned is None:
+            self.cfg["dividida"] = False
+            guardar_config(self.cfg)
+            self.bt_dividir.get_style_context().remove_class("activo")
+            self.stack_terminal.set_visible_child_name("pestanas")
+            return
+        self._crear_paneles_split()
+        if self.paned is None:
+            return
+        self.stack_terminal.set_visible_child_name("dividida" if nuevo else "pestanas")
+        self.cfg["dividida"] = nuevo
+        guardar_config(self.cfg)
+        if nuevo:
+            self.bt_dividir.get_style_context().add_class("activo")
+            self._enfocar_split()
+        else:
+            self.bt_dividir.get_style_context().remove_class("activo")
+            self._enfocar_terminal()
+        self._refrescar_cabeceras_split()
+
+    def _refrescar_cabeceras_split(self):
+        for panel in self.paneles_split:
+            panel["cab"].set_visible(not self.completo)
+
+    def _enfocar_split(self):
+        if self.paneles_split:
+            self.paneles_split[0]["term"].grab_focus()
 
     def _terminal_terminada(self, registro):
         registro["viva"] = False
@@ -558,6 +790,128 @@ class Ventana(Gtk.ApplicationWindow):
         if actual:
             actual["term"].grab_focus()
 
+    def _css_config(self) -> str:
+        c = self.cfg
+        densidad = c.get("densidad", "normal")
+        if densidad == "compacta":
+            tarjeta_pad = "8px 10px"; boton_pad = "4px 8px"; nav_pad = "7px 10px"
+        elif densidad == "amplia":
+            tarjeta_pad = "16px 18px"; boton_pad = "8px 14px"; nav_pad = "12px 14px"
+        else:
+            tarjeta_pad = "12px 14px"; boton_pad = "6px 11px"; nav_pad = "10px 12px"
+        imagen = c.get("imagen_rail") or ""
+        if imagen and os.path.isfile(imagen):
+            ruta = "file://" + urllib.request.pathname2url(os.path.abspath(imagen))
+            rail_fondo = (f'background-image: linear-gradient(rgba(35, 6, 7, .72), '
+                          f'rgba(20, 4, 4, .9)), url("{ruta}"); background-size: cover;')
+        else:
+            rail_fondo = (f"background-image: linear-gradient(168deg, {c['vino']}, "
+                          f"#240506);")
+        return f"""
+        window {{ background-color: {c['fondo']}; color: {c['texto']};
+                  font-family: "{c['fuente_ui']}"; font-size: {int(c['tam_ui'])}px; }}
+        headerbar {{ background-image: none; background-color: {c['superficie']};
+                     color: {c['texto']}; }}
+        headerbar .title {{ color: {c['texto']}; }}
+        .rail {{ {rail_fondo} }}
+        .marca {{ color: {c['texto']}; }}
+        headerbar .subtitle {{ color: {c['tenue']}; }}
+        headerbar button {{ color: {c['texto']}; }}
+        headerbar button:hover {{ background-color: {c['boton']}; }}
+        .nav {{ color: {c['texto']}; padding: {nav_pad}; }}
+        .nav.activo {{ background-color: {c['vino']}; color: {c['texto']};
+                       box-shadow: inset 3px 0 0 {c['acento']}; }}
+        .estado, .rail-nota, .contador, .nota, .rotulo, .marca-sub {{ color: {c['tenue']}; }}
+        .tarjeta {{ background-color: {c['superficie']}; border-color: {c['borde']};
+                    padding: {tarjeta_pad}; }}
+        .chip {{ color: {c['acento']}; border-color: {c['acento']};
+                 background-color: rgba(193, 154, 91, .12); }}
+        .resumen, .tarea-titulo {{ color: {c['texto']}; }}
+        .resumen {{ font-size: {int(c['tam_ui']) + 1}px; }}
+        .tarea-titulo {{ font-size: {int(c['tam_ui'])}px; }}
+        .nota, .contador {{ font-size: {max(9, int(c['tam_ui']) - 1)}px; }}
+        button {{ background-color: {c['boton']}; border-color: {c['borde']};
+                  color: {c['texto']}; padding: {boton_pad}; }}
+        button.primario {{ background-color: {c['vino']}; border-color: {c['vino']};
+                           color: #fbf4e6; }}
+        notebook, notebook > header {{ background-color: {c['fondo']}; }}
+        notebook tab {{ background-color: {c['superficie']}; border-color: {c['borde']};
+                        color: {c['tenue']}; }}
+        notebook tab:checked {{ background-color: {c['vino']}; color: {c['texto']};
+                                border-color: {c['vino']}; }}
+        entry, textview, textview text {{ background-color: {c['superficie']};
+                                          color: {c['texto']}; border-color: {c['borde']}; }}
+        combobox button {{ background-color: {c['boton']}; color: {c['texto']};
+                           border-color: {c['borde']}; }}
+        dialog {{ background-color: {c['fondo']}; color: {c['texto']}; }}
+        checkbutton check {{ background-color: {c['superficie']};
+                             border-color: {c['borde']}; }}
+        scrollbar slider {{ background-color: {c['borde']}; }}
+        frame {{ border-color: {c['borde']}; }}
+        progressbar trough {{ background-color: {c['borde']}; }}
+        progressbar progress {{ background-image: none; background-color: {c['acento']}; }}
+        .chat, .chat text {{ background-color: {c['fondo']}; }}
+        .split-cab {{ background-color: {c['superficie']}; border-bottom: 1px solid {c['borde']}; }}
+        .split-titulo {{ color: {c['tenue']}; }}
+        .salir {{ background-color: {c['superficie']}; border-color: {c['acento']};
+                  color: {c['texto']}; }}
+        .notificacion {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
+        .decision {{ background-color: {c['vino']}; border-color: {c['acento']}; }}
+        .split-cab {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
+        """
+
+    def _aplicar_css(self):
+        try:
+            self.proveedor_cfg.load_from_data(self._css_config().encode("utf-8"))
+        except Exception as error:
+            print(f"CSS config: {error}", file=sys.stderr)
+            self.avisar(f"No pude aplicar el tema: {error}", malo=True)
+
+    def aplicar_config(self):
+        try:
+            ancho = max(170, min(340, int(self.cfg.get("sidebar", 214))))
+        except (TypeError, ValueError):
+            ancho = 214
+        self.cfg["sidebar"] = ancho
+        self.rail.set_size_request(ancho, -1)
+        self.rail.set_visible(bool(self.cfg.get("sidebar_visible", True)) and not self.completo)
+        if self.cfg.get("sidebar_visible", True):
+            self.bt_rail.get_style_context().add_class("activo")
+        else:
+            self.bt_rail.get_style_context().remove_class("activo")
+        try:
+            self.caja_principal.reorder_child(
+                self.rail, 1 if self.cfg.get("sidebar_lado") == "derecha" else 0)
+        except Exception:
+            pass
+        if self.paned is not None:
+            self.paned.set_orientation(
+                Gtk.Orientation.VERTICAL if self.cfg.get("dividida_vertical")
+                else Gtk.Orientation.HORIZONTAL)
+        self._aplicar_css()
+        for registro in self.terminales:
+            self._estilo_vte(registro["term"])
+        for panel in self.paneles_split:
+            self._estilo_vte(panel["term"])
+        if hasattr(self, "ia_buffer"):
+            for nombre, clave in (("quien", "acento"), ("texto", "texto"), ("tenue", "tenue")):
+                try:
+                    self.ia_buffer.get_tag_table().lookup(nombre).set_property(
+                        "foreground", self.cfg[clave])
+                except Exception:
+                    pass
+        self.queue_draw()
+
+    def alternar_rail(self, estado: bool | None = None):
+        visible = (not self.rail.get_visible()) if estado is None else bool(estado)
+        self.cfg["sidebar_visible"] = visible
+        guardar_config(self.cfg)
+        self.rail.set_visible(visible and not self.completo)
+        if visible:
+            self.bt_rail.get_style_context().add_class("activo")
+        else:
+            self.bt_rail.get_style_context().remove_class("activo")
+
     def alternar_completo(self, estado: bool | None = None):
         nuevo = (not self.completo) if estado is None else bool(estado)
         if nuevo and not self.terminales:
@@ -569,15 +923,22 @@ class Ventana(Gtk.ApplicationWindow):
             self.hb.hide()
             self.notebook.set_show_tabs(False)
             self.boton_salir.show()
+            self.notif.hide()
             self.fullscreen()
-            GLib.idle_add(self._enfocar_terminal)
+            self._refrescar_cabeceras_split()
+            GLib.idle_add(self._enfocar_split if self.stack_terminal.get_visible_child_name() == "dividida"
+                          else self._enfocar_terminal)
         else:
             self.unfullscreen()
             self.boton_salir.hide()
-            self.rail.show_all()
             self.hb.show_all()
+            self.rail.show_all()
+            self.rail.set_visible(bool(self.cfg.get("sidebar_visible", True)))
             self.notebook.set_show_tabs(True)
-            GLib.timeout_add(80, self._enfocar_terminal)
+            self._refrescar_cabeceras_split()
+            self._refrescar_notificacion()
+            GLib.timeout_add(80, self._enfocar_split if self.stack_terminal.get_visible_child_name() == "dividida"
+                             else self._enfocar_terminal)
 
     def _tecla(self, _widget, evento):
         ctrl = bool(evento.state & Gdk.ModifierType.CONTROL_MASK)
@@ -590,6 +951,13 @@ class Ventana(Gtk.ApplicationWindow):
         if ctrl and shift and tecla.lower() == "t":
             self.ir("terminal")
             self.nueva_terminal()
+            return True
+        if ctrl and shift and tecla.lower() == "d":
+            self.ir("terminal")
+            self.alternar_dividida()
+            return True
+        if ctrl and tecla.lower() == "b":
+            self.alternar_rail()
             return True
         if ctrl and shift and tecla.lower() == "w":
             actual = self._terminal_actual()
@@ -699,12 +1067,13 @@ class Ventana(Gtk.ApplicationWindow):
         total = len(self.tareas)
         pct = (len(hechas) / total) if total else 0
         self.tareas_resumen.set_markup(
-            f"<span size='x-large' weight='bold' foreground='#f4ead8'>{len(abiertas)}</span>"
-            f"<span foreground='#a08a73'>&#160;abierta{'s' if len(abiertas) != 1 else ''}</span>"
-            f"<span foreground='#4a382d'>&#160;&#160;·&#160;&#160;</span>"
-            f"<span size='x-large' weight='bold' foreground='#c19a5b'>{len(hechas)}</span>"
-            f"<span foreground='#a08a73'>&#160;cerrada{'s' if len(hechas) != 1 else ''}</span>")
+            f"<span size='x-large' weight='bold' foreground='{self.cfg['texto']}'>{len(abiertas)}</span>"
+            f"<span foreground='{self.cfg['tenue']}'>&#160;abierta{'s' if len(abiertas) != 1 else ''}</span>"
+            f"<span foreground='{self.cfg['borde']}'>&#160;&#160;·&#160;&#160;</span>"
+            f"<span size='x-large' weight='bold' foreground='{self.cfg['acento']}'>{len(hechas)}</span>"
+            f"<span foreground='{self.cfg['tenue']}'>&#160;cerrada{'s' if len(hechas) != 1 else ''}</span>")
         self.barra_total.set_fraction(pct)
+        self._refrescar_notificacion()
 
     def _fila_tarea(self, tarea: dict) -> Gtk.Widget:
         fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -726,7 +1095,7 @@ class Ventana(Gtk.ApplicationWindow):
         titulo.set_hexpand(True)
         texto = escapar(tarea.get("titulo", ""))
         if tarea.get("estado") == "hecha":
-            titulo.set_markup(f"<span strikethrough='true' foreground='#a08a73'>{texto}</span>")
+            titulo.set_markup(f"<span strikethrough='true' foreground='{self.cfg['tenue']}'>{texto}</span>")
         else:
             titulo.set_markup(f"<span weight='500'>{texto}</span>")
         con_estilo(titulo, "tarea-titulo")
@@ -736,6 +1105,13 @@ class Ventana(Gtk.ApplicationWindow):
             con_estilo(chip, "chip")
             chip.set_valign(Gtk.Align.START)
             linea.pack_end(chip, False, False, 0)
+        if tarea.get("estado") != "hecha":
+            en_curso = tarea.get("estado") == "curso"
+            boton_curso = icono_boton(
+                "media-playback-pause-symbolic" if en_curso else "media-playback-start-symbolic",
+                "Quitar de en curso" if en_curso else "Poner en curso")
+            boton_curso.connect("clicked", lambda *_: self._cambiar_curso(tarea))
+            linea.pack_end(boton_curso, False, False, 0)
         editar = icono_boton("document-edit-symbolic", "Editar tarea")
         editar.connect("clicked", lambda *_: self.dialogo_tarea(tarea))
         linea.pack_end(editar, False, False, 0)
@@ -760,9 +1136,9 @@ class Ventana(Gtk.ApplicationWindow):
                 texto_paso.set_xalign(0)
                 texto_paso.set_line_wrap(True)
                 if paso.get("hecho"):
-                    texto_paso.set_markup(f"<span strikethrough='true' foreground='#8f7a63'>{escapar(paso.get('texto',''))}</span>")
+                    texto_paso.set_markup(f"<span strikethrough='true' foreground='{self.cfg['tenue']}'>{escapar(paso.get('texto',''))}</span>")
                 else:
-                    texto_paso.set_markup(f"<span foreground='#c7b9a6'>{escapar(paso.get('texto',''))}</span>")
+                    texto_paso.set_markup(f"<span foreground='{self.cfg['texto']}'>{escapar(paso.get('texto',''))}</span>")
                 fila_paso.pack_start(chk, False, False, 0)
                 fila_paso.pack_start(texto_paso, True, True, 0)
                 caja_pasos.pack_start(fila_paso, False, False, 0)
@@ -781,6 +1157,145 @@ class Ventana(Gtk.ApplicationWindow):
         fila.pack_start(cuerpo, True, True, 0)
         return fila
 
+    def _refrescar_notificacion(self):
+        if not hasattr(self, "notif"):
+            return True
+        if self.completo:
+            self.notif.hide()
+            return True
+        for hijo in self.notif_cuerpo.get_children():
+            hijo.destroy()
+        abiertas = [t for t in self.tareas if t.get("estado") != "hecha"]
+        abiertas.sort(key=lambda t: (t.get("estado") != "curso", -(t.get("actualizada") or 0)))
+        ahora = time.time()
+        hechas = [t for t in self.tareas if t.get("estado") == "hecha"
+                  and ahora - (t.get("hecha_en") or t.get("actualizada") or 0) <= 30]
+        decisiones = cargar_decisiones()
+        if not abiertas and not hechas and not decisiones:
+            self.notif.hide()
+            return True
+        self.notif.show()
+        cfg = self.cfg
+        self.notif_titulo.set_markup(
+            f"<span foreground='{cfg['acento']}'>TAREAS</span>"
+            f"<span foreground='{cfg['tenue']}'>  {len(abiertas)} abierta"
+            f"{'s' if len(abiertas) != 1 else ''}</span>")
+
+        if decisiones:
+            decision = decisiones[0]
+            caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            con_estilo(caja, "decision")
+            pregunta = Gtk.Label(label=decision.get("pregunta", "¿Qué hago?"))
+            pregunta.set_xalign(0)
+            pregunta.set_line_wrap(True)
+            pregunta.set_max_width_chars(34)
+            con_estilo(pregunta, "decision-pregunta")
+            caja.pack_start(pregunta, False, False, 0)
+            opciones = decision.get("opciones") or []
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            for opcion in opciones[:3]:
+                boton = Gtk.Button(label=str(opcion))
+                con_estilo(boton, "notif-opcion")
+                boton.connect("clicked", lambda _b, d=decision, o=str(opcion):
+                              self.responder_decision(d, o))
+                fila.pack_start(boton, False, False, 0)
+            abrir = Gtk.Button(label="Abrir")
+            con_estilo(abrir, "notif-opcion")
+            abrir.connect("clicked", lambda _b, d=decision: self.abrir_decision(d))
+            fila.pack_end(abrir, False, False, 0)
+            caja.pack_start(fila, False, False, 0)
+            self.notif_cuerpo.pack_start(caja, False, False, 0)
+
+        for tarea in abiertas[:4]:
+            boton = Gtk.Button()
+            boton.set_relief(Gtk.ReliefStyle.NONE)
+            con_estilo(boton, "notif-fila")
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            punto = Gtk.Label(label="●")
+            color = cfg["acento"] if tarea.get("estado") == "curso" else cfg["tenue"]
+            punto.set_markup(f"<span foreground='{color}' size='small'>●</span>")
+            fila.pack_start(punto, False, False, 0)
+            texto = Gtk.Label(label=tarea.get("titulo", ""))
+            texto.set_xalign(0)
+            texto.set_ellipsize(Pango.EllipsizeMode.END)
+            texto.set_max_width_chars(28)
+            fila.pack_start(texto, True, True, 0)
+            pasos = tarea.get("pasos") or []
+            if pasos:
+                hechos = sum(1 for p in pasos if p.get("hecho"))
+                contador = Gtk.Label(label=f"{hechos}/{len(pasos)}")
+                contador.set_markup(f"<span foreground='{cfg['tenue']}' size='small'>{hechos}/{len(pasos)}</span>")
+                fila.pack_end(contador, False, False, 0)
+            boton.add(fila)
+            boton.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
+            self.notif_cuerpo.pack_start(boton, False, False, 0)
+
+        if len(abiertas) > 4:
+            mas = Gtk.Button(label=f"Ver las {len(abiertas)} abiertas")
+            con_estilo(mas, "notif-opcion")
+            mas.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
+            self.notif_cuerpo.pack_start(mas, False, False, 0)
+
+        for tarea in hechas[:2]:
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            con_estilo(fila, "notif-hecha")
+            tick = Gtk.Label()
+            tick.set_markup("<span foreground='#9dc08b' size='small'>✓</span>")
+            fila.pack_start(tick, False, False, 0)
+            texto = Gtk.Label()
+            texto.set_markup(f"<span strikethrough='true' foreground='{cfg['tenue']}'>"
+                             f"{escapar(tarea.get('titulo', ''))}</span>")
+            texto.set_xalign(0)
+            texto.set_ellipsize(Pango.EllipsizeMode.END)
+            texto.set_max_width_chars(28)
+            fila.pack_start(texto, True, True, 0)
+            self.notif_cuerpo.pack_start(fila, False, False, 0)
+
+        self.notif.show_all()
+        return True
+
+    def abrir_decision(self, decision: dict):
+        vista = decision.get("vista") or "ia"
+        self.ir(vista if vista in {"terminal", "tareas", "ia", "opencode"} else "ia")
+        if vista == "ia" and hasattr(self, "ia_entrada"):
+            pregunta = str(decision.get("pregunta", ""))[:90]
+            self.ia_entrada.set_text(f"Sobre «{pregunta}»: ")
+            self.ia_entrada.grab_focus()
+            self.ia_entrada.set_position(-1)
+
+    def responder_decision(self, decision: dict, opcion: str):
+        decisiones = cargar_todas_decisiones()
+        for guardada in decisiones:
+            if guardada.get("id") == decision.get("id"):
+                guardada["respuesta"] = opcion
+                guardada["respondida_en"] = ahora()
+                break
+        guardar_decisiones(decisiones)
+        self.avisar(f"Respuesta: {opcion}")
+        if decision.get("origen") == "ia":
+            self.enviar_ia(texto=f"Respuesta: {opcion}")
+        GLib.idle_add(self._refrescar_notificacion)
+
+    def registrar_decision_ia(self, texto: str):
+        resultado = extraer_decision(texto)
+        if not resultado:
+            return
+        pregunta, opciones = resultado
+        existentes = cargar_decisiones()
+        if any(d.get("pregunta") == pregunta for d in existentes):
+            return
+        decisiones = cargar_todas_decisiones()
+        decisiones.append({
+            "id": "d" + uuid.uuid4().hex[:6],
+            "pregunta": pregunta,
+            "opciones": opciones,
+            "vista": "ia",
+            "origen": "ia",
+            "creada": ahora(),
+        })
+        guardar_decisiones(decisiones)
+        self._refrescar_notificacion()
+
     def _tachar_paso(self, tarea: dict, indice: int, hecho: bool):
         try:
             tarea["pasos"][indice]["hecho"] = bool(hecho)
@@ -789,6 +1304,12 @@ class Ventana(Gtk.ApplicationWindow):
             self.recargar_tareas()
         except (IndexError, KeyError):
             pass
+
+    def _cambiar_curso(self, tarea: dict):
+        tarea["estado"] = "pendiente" if tarea.get("estado") == "curso" else "curso"
+        tarea["actualizada"] = ahora()
+        guardar_tareas(self.tareas)
+        self.recargar_tareas()
 
     def _tachar(self, tarea: dict, hecha: bool):
         tarea["estado"] = "hecha" if hecha else "pendiente"
@@ -1030,8 +1551,11 @@ class Ventana(Gtk.ApplicationWindow):
             self.ia_estado.set_text("Ollama no responde")
         return False
 
-    def enviar_ia(self):
-        texto = self.ia_entrada.get_text().strip()
+    def enviar_ia(self, texto: str | None = None):
+        if texto is None:
+            texto = self.ia_entrada.get_text().strip()
+        else:
+            texto = str(texto).strip()
         if not texto:
             return
         modelo = self.combo_modelos.get_active_text()
@@ -1101,6 +1625,7 @@ class Ventana(Gtk.ApplicationWindow):
                 self.boton_ia_tareas.set_label(f"Añadir {len(viñetas)} tareas")
                 self.boton_ia_tareas.show()
             self.ia_estado.set_text("Listo · 127.0.0.1")
+            self.registrar_decision_ia(final)
         self.ia_insertar("\n", "texto")
         return False
 
@@ -1195,6 +1720,285 @@ class Ventana(Gtk.ApplicationWindow):
             self.nueva_terminal("OpenCode", str(CASA), argv)
 
     # ── estado y avisos ─────────────────────────────────────
+    def abrir_personalizar(self):
+        if self._dialogo_personalizar is not None:
+            self._dialogo_personalizar.present()
+            return
+        dialogo = Gtk.Dialog(title="Personalizar Timón", transient_for=self, modal=False)
+        dialogo.set_default_size(620, 640)
+        dialogo.add_button("Restablecer", Gtk.ResponseType.CANCEL)
+        dialogo.add_button("Cerrar", Gtk.ResponseType.CLOSE)
+        self._dialogo_personalizar = dialogo
+        content = dialogo.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        content.set_margin_top(10)
+        content.set_margin_bottom(8)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        scroll.add(caja)
+        content.pack_start(scroll, True, True, 0)
+
+        def seccion(texto):
+            lbl = etiqueta(texto.upper(), "rotulo")
+            caja.pack_start(lbl, False, False, 2)
+            return lbl
+
+        # Temas
+        seccion("Temas de un clic")
+        temas = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for clave, nombre in (("timon", "Timón"), ("noche", "Noche"),
+                              ("papel", "Papel"), ("contraste", "Contraste")):
+            datos = PRESETS[clave]
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            for color in (datos.get("fondo", self.cfg["fondo"]),
+                          datos.get("acento", self.cfg["acento"]),
+                          datos.get("vino", self.cfg["vino"])):
+                punto = Gtk.Label()
+                punto.set_markup(f"<span foreground='{color}'>■</span>")
+                fila.pack_start(punto, False, False, 0)
+            fila.pack_start(Gtk.Label(label=nombre), False, False, 0)
+            boton = Gtk.Button()
+            boton.add(fila)
+            boton.connect("clicked", lambda _b, c=clave: self._aplicar_preset(c))
+            temas.pack_start(boton, True, True, 0)
+        caja.pack_start(temas, False, False, 0)
+
+        # Vista previa
+        seccion("Vista previa")
+        self.preview_caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.preview_caja.set_size_request(-1, 150)
+        marco = Gtk.Frame()
+        marco.add(self.preview_caja)
+        caja.pack_start(marco, False, False, 0)
+        self._construir_preview()
+
+        # Colores
+        seccion("Colores")
+        grid = Gtk.Grid(column_spacing=10, row_spacing=5)
+        fila = 0
+
+        def color(clave, nombre):
+            nonlocal fila
+            lbl = Gtk.Label(label=nombre)
+            lbl.set_xalign(0)
+            boton = Gtk.ColorButton()
+            boton.set_use_alpha(False)
+            rgba = Gdk.RGBA()
+            rgba.parse(self.cfg[clave])
+            boton.set_rgba(rgba)
+            boton.connect("color-set", lambda b, k=clave: self._cambiar_color(k, b.get_rgba()))
+            grid.attach(lbl, 0, fila, 1, 1)
+            grid.attach(boton, 1, fila, 1, 1)
+            fila += 1
+
+        color("fondo", "Fondo")
+        color("superficie", "Tarjetas y paneles")
+        color("texto", "Texto")
+        color("tenue", "Texto secundario")
+        color("acento", "Acento (latón)")
+        color("vino", "Vino (marca)")
+        color("boton", "Botones")
+        color("terminal_fondo", "Fondo de la terminal")
+        color("terminal_texto", "Texto de la terminal")
+        caja.pack_start(grid, False, False, 0)
+
+        # Tipografía
+        seccion("Letras y tamaños")
+        fuentes = Gtk.Grid(column_spacing=10, row_spacing=5)
+        lbl_ui = Gtk.Label(label="Interfaz")
+        lbl_ui.set_xalign(0)
+        fuente_ui = Gtk.FontButton()
+        fuente_ui.set_font_name(f"{self.cfg['fuente_ui']} {int(self.cfg['tam_ui'])}")
+        fuente_ui.connect("font-set", lambda b: self._cambiar_fuente("ui", b.get_font_name()))
+        fuentes.attach(lbl_ui, 0, 0, 1, 1)
+        fuentes.attach(fuente_ui, 1, 0, 1, 1)
+        lbl_term = Gtk.Label(label="Terminal")
+        lbl_term.set_xalign(0)
+        fuente_term = Gtk.FontButton()
+        fuente_term.set_font_name(f"{self.cfg['fuente_term']} {int(self.cfg['tam_term'])}")
+        fuente_term.connect("font-set", lambda b: self._cambiar_fuente("terminal", b.get_font_name()))
+        fuentes.attach(lbl_term, 0, 1, 1, 1)
+        fuentes.attach(fuente_term, 1, 1, 1, 1)
+        caja.pack_start(fuentes, False, False, 0)
+
+        # Distribución
+        seccion("Distribución")
+        dist = Gtk.Grid(column_spacing=10, row_spacing=6)
+        lbl_dens = Gtk.Label(label="Densidad")
+        lbl_dens.set_xalign(0)
+        dens = Gtk.ComboBoxText()
+        for clave, nombre in (("compacta", "Compacta"), ("normal", "Normal"), ("amplia", "Amplia")):
+            dens.append(clave, nombre)
+        dens.set_active_id(self.cfg.get("densidad", "normal"))
+        dens.connect("changed", lambda c: self._cambiar_densidad(c.get_active_id()))
+        dist.attach(lbl_dens, 0, 0, 1, 1)
+        dist.attach(dens, 1, 0, 1, 1)
+
+        lbl_layout = Gtk.Label(label="Terminales")
+        lbl_layout.set_xalign(0)
+        layout = Gtk.ComboBoxText()
+        layout.append("pestanas", "Pestañas (una cada vez)")
+        layout.append("horizontal", "Dos juntas · lado a lado")
+        layout.append("vertical", "Dos juntas · arriba y abajo")
+        if self.cfg.get("dividida"):
+            layout.set_active_id("vertical" if self.cfg.get("dividida_vertical") else "horizontal")
+        else:
+            layout.set_active_id("pestanas")
+        layout.connect("changed", lambda c: self._cambiar_layout(c.get_active_id()))
+        dist.attach(lbl_layout, 0, 1, 1, 1)
+        dist.attach(layout, 1, 1, 1, 1)
+
+        lbl_barra = Gtk.Label(label="Barra lateral")
+        lbl_barra.set_xalign(0)
+        switch = Gtk.Switch()
+        switch.set_active(bool(self.cfg.get("sidebar_visible", True)))
+        switch.connect("notify::active", lambda s, _p: self._cambiar_barra_visible(s.get_active()))
+        dist.attach(lbl_barra, 0, 2, 1, 1)
+        dist.attach(switch, 1, 2, 1, 1)
+
+        lbl_paleta = Gtk.Label(label="Colores del terminal")
+        lbl_paleta.set_xalign(0)
+        paleta = Gtk.ComboBoxText()
+        for clave, nombre in (("timon", "Timón"), ("gruvbox", "Gruvbox"),
+                              ("solar", "Solarized"), ("claro", "Claro")):
+            paleta.append(clave, nombre)
+        paleta.set_active_id(self.cfg.get("paleta", "timon"))
+        paleta.connect("changed", lambda c: self._cambiar_paleta(c.get_active_id()))
+        dist.attach(lbl_paleta, 0, 4, 1, 1)
+        dist.attach(paleta, 1, 4, 1, 1)
+
+        lbl_lado = Gtk.Label(label="Lado de la barra")
+        lbl_lado.set_xalign(0)
+        lado = Gtk.ComboBoxText()
+        lado.append("izquierda", "Izquierda")
+        lado.append("derecha", "Derecha")
+        lado.set_active_id(self.cfg.get("sidebar_lado", "izquierda"))
+        lado.connect("changed", lambda c: self._cambiar_lado(c.get_active_id()))
+        dist.attach(lbl_lado, 0, 5, 1, 1)
+        dist.attach(lado, 1, 5, 1, 1)
+
+        lbl_ancho = Gtk.Label(label="Ancho de la barra")
+        lbl_ancho.set_xalign(0)
+        ancho = Gtk.SpinButton.new_with_range(170, 340, 2)
+        ancho.set_value(float(self.cfg.get("sidebar", 214)))
+        ancho.connect("value-changed", lambda s: self._cambiar_ancho(s.get_value()))
+        dist.attach(lbl_ancho, 0, 3, 1, 1)
+        dist.attach(ancho, 1, 3, 1, 1)
+        caja.pack_start(dist, False, False, 0)
+
+        # Imagen de la barra
+        seccion("Imagen de la barra lateral")
+        imagen_caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        selector = Gtk.FileChooserButton(title="Elegir imagen", action=Gtk.FileChooserAction.OPEN)
+        filtro = Gtk.FileFilter()
+        filtro.set_name("Imágenes")
+        filtro.add_mime_type("image/*")
+        selector.add_filter(filtro)
+        if self.cfg.get("imagen_rail") and os.path.isfile(self.cfg["imagen_rail"]):
+            try:
+                selector.set_filename(self.cfg["imagen_rail"])
+            except Exception:
+                pass
+        selector.connect("file-set", lambda s: self._cambiar_imagen(s.get_filename()))
+        quitar = Gtk.Button(label="Quitar")
+        quitar.connect("clicked", lambda *_: self._cambiar_imagen(""))
+        imagen_caja.pack_start(selector, True, True, 0)
+        imagen_caja.pack_start(quitar, False, False, 0)
+        caja.pack_start(imagen_caja, False, False, 0)
+
+        nota = etiqueta("Los cambios se aplican al momento y se guardan solos. "
+                        "Restablecer vuelve al tema original.", "nota")
+        nota.set_line_wrap(True)
+        caja.pack_start(nota, False, False, 0)
+
+        dialogo.connect("response", self._respuesta_personalizar)
+        dialogo.connect("destroy", lambda *_: setattr(self, "_dialogo_personalizar", None))
+        dialogo.show_all()
+        self._actualizar_preview()
+
+    def _respuesta_personalizar(self, dialogo, respuesta):
+        if respuesta == Gtk.ResponseType.CANCEL:
+            self.cfg = dict(CFG_DEFECTO)
+            guardar_config(self.cfg)
+            if self.paned is not None:
+                self.alternar_dividida(False)
+            self.aplicar_config()
+            dialogo.destroy()
+            self.avisar("Tema original restablecido.")
+            GLib.idle_add(self.abrir_personalizar)
+        else:
+            dialogo.destroy()
+
+    def _actualizar_preview(self):
+        self._construir_preview()
+
+    def _construir_preview(self):
+        if not hasattr(self, "preview_caja"):
+            return
+        for hijo in self.preview_caja.get_children():
+            hijo.destroy()
+
+        def color(clave):
+            rgba = Gdk.RGBA()
+            try:
+                rgba.parse(self.cfg[clave])
+            except Exception:
+                rgba.parse("#000000")
+            return rgba
+
+        def caja(color_clave=None, clase=None, ancho=-1, alto=-1):
+            evento = Gtk.EventBox()
+            evento.set_visible_window(True)
+            if color_clave:
+                evento.override_background_color(Gtk.StateFlags.NORMAL, color(color_clave))
+            if clase:
+                con_estilo(evento, clase)
+            evento.set_size_request(ancho, alto)
+            return evento
+
+        rail = caja("vino", "preview-rail", 68, -1)
+        contenido = caja("fondo")
+        caja_contenido = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cabecera = caja("superficie", None, -1, 16)
+        caja_contenido.pack_start(cabecera, False, False, 0)
+
+        tarjeta = caja("superficie", "preview-tarjeta", -1, 34)
+        tarjeta.set_margin_start(10)
+        tarjeta.set_margin_end(10)
+        caja_contenido.pack_start(tarjeta, False, False, 0)
+
+        area = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if not self.cfg.get("dividida_vertical")
+                       else Gtk.Orientation.VERTICAL, spacing=4)
+        area.set_margin_start(10)
+        area.set_margin_end(10)
+        area.set_margin_bottom(10)
+        paneles = 2 if self.cfg.get("dividida") else 1
+        for _ in range(paneles):
+            panel = caja("terminal_fondo", None, -1, -1)
+            panel.set_hexpand(True)
+            panel.set_vexpand(True)
+            interior = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            linea = caja("acento", None, 28, 2)
+            linea.set_margin_start(6)
+            linea.set_margin_top(6)
+            interior.pack_start(linea, False, False, 0)
+            panel.add(interior)
+            area.pack_start(panel, True, True, 0)
+        caja_contenido.pack_start(area, True, True, 0)
+        contenido.add(caja_contenido)
+        if self.cfg.get("sidebar_lado") == "derecha":
+            self.preview_caja.pack_start(contenido, True, True, 0)
+            self.preview_caja.pack_end(rail, False, False, 0)
+        else:
+            self.preview_caja.pack_start(rail, False, False, 0)
+            self.preview_caja.pack_start(contenido, True, True, 0)
+        self.preview_caja.show_all()
+
     def _actualizar_estado(self):
         def trabajo():
             ollama = ollama_vivo()
@@ -1382,6 +2186,8 @@ class Aplicacion(Gtk.Application):
                 ventana.alternar_completo(True)
             elif normal:
                 ventana.alternar_completo(False)
+            if "--personalizar" in argumentos:
+                ventana.abrir_personalizar()
         return 0
 
 
