@@ -590,7 +590,7 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/estado":
             self.responder_json({
                 "ok": True,
-                "version": "1.0",
+                "version": "1.1",
                 "puerto": PUERTO,
                 "python": sys.version.split()[0],
                 "ollama": ollama_modelos(),
