@@ -636,6 +636,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   grid-auto-rows: minmax(300px, 1fr);
   overflow: auto;
 }
+.panel.apagada .marco-terminal { opacity: .82; }
+.panel.apagada .panel-titulo { color: #a08a73; }
 .paneles.modo-juntas .panel.activo { box-shadow: 0 0 0 1px rgba(193, 154, 91, .5), 0 26px 50px -40px #000; }
 .paneles.modo-juntas .panel:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
@@ -916,16 +918,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dialogo-cuerpo { padding: 24px 26px 22px; display: flex; flex-direction: column; gap: 14px; }
 .dialogo-cuerpo header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 4px; }
 .dialogo-cuerpo h2 { margin: 0; font-family: "Story Master", serif; font-size: 30px; color: var(--vino); }
-.dialogo-cuerpo label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 500; color: var(--tinta-suave); }
+.dialogo-cuerpo label { display: block; font-size: 11px; font-weight: 500; color: var(--tinta-suave); }
+.dialogo-cuerpo label small { margin-left: 5px; }
+.dialogo-cuerpo label input, .dialogo-cuerpo label textarea { margin-top: 6px; width: 100%; }
 .dialogo-cuerpo label small { font-weight: 400; color: var(--tinta-tenue); }
-.dialogo-cuerpo input {
+.dialogo-cuerpo input, .dialogo-cuerpo textarea {
   border: 1px solid var(--linea);
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13px;
   background: #fff;
 }
-.dialogo-cuerpo input:focus { outline: 0; border-color: var(--laton); box-shadow: 0 0 0 3px rgba(193, 154, 91, .15); }
+.dialogo-cuerpo input:focus, .dialogo-cuerpo textarea:focus { outline: 0; border-color: var(--laton); box-shadow: 0 0 0 3px rgba(193, 154, 91, .15); }
+.dialogo-cuerpo textarea { resize: vertical; min-height: 68px; font: inherit; font-size: 13px; }
 .dialogo-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 .avisos { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }

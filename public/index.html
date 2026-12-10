@@ -108,6 +108,9 @@
           <button class="boton-redondo mic" type="button" data-mic title="Dictar la tarea" aria-label="Dictar">
             <svg><use href="#i-mic"/></svg>
           </button>
+          <button class="boton-redondo detalles" type="button" id="btn-detalles" title="Añadir con proyecto y nota" aria-label="Añadir con proyecto y nota">
+            <svg><use href="#i-mas"/></svg>
+          </button>
           <button class="boton-primario" type="submit">Añadir</button>
         </form>
       </div>
@@ -196,7 +199,7 @@
           </div>
         </div>
         <form class="ia-form" id="form-ia">
-          <textarea id="entrada-ia" rows="1" placeholder="Escribe o dicta… (Enter envía, Mayús+Enter salta línea)"></textarea>
+          <textarea id="entrada-ia" rows="1" aria-label="Mensaje para la IA" placeholder="Escribe o dicta… (Enter envía, Mayús+Enter salta línea)"></textarea>
           <button class="boton-redondo mic" type="button" data-mic title="Dictar" aria-label="Dictar">
             <svg><use href="#i-mic"/></svg>
           </button>
@@ -244,7 +247,7 @@
         <p class="kicker">Nueva pestaña</p>
         <h2>Terminal</h2>
       </div>
-      <button class="boton-redondo" value="cancelar" aria-label="Cerrar"><svg><use href="#i-cerrar"/></svg></button>
+      <button class="boton-redondo" type="button" data-cerrar-dialogo aria-label="Cerrar"><svg><use href="#i-cerrar"/></svg></button>
     </header>
     <label>Nombre<input name="titulo" type="text" placeholder="Shell" maxlength="60"></label>
     <label>Carpeta<input name="cwd" type="text" placeholder="~" spellcheck="false"></label>
@@ -252,8 +255,27 @@
       <input name="comando" type="text" placeholder="bash" spellcheck="false">
     </label>
     <div class="dialogo-acciones">
-      <button class="boton-suave" value="cancelar" formnovalidate>Cancelar</button>
+      <button class="boton-suave" type="button" data-cerrar-dialogo>Cancelar</button>
       <button class="boton-primario" id="crear-terminal" value="crear">Abrir</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialogo-tarea" class="dialogo">
+  <form method="dialog" class="dialogo-cuerpo" id="form-tarea-editar">
+    <header>
+      <div>
+        <p class="kicker">Detalles</p>
+        <h2>Nueva tarea</h2>
+      </div>
+      <button class="boton-redondo" type="button" data-cerrar-dialogo aria-label="Cerrar"><svg><use href="#i-cerrar"/></svg></button>
+    </header>
+    <label>Título<input name="titulo" type="text" maxlength="200" required placeholder="Qué hay que hacer"></label>
+    <label>Proyecto <small>(opcional)</small><input name="proyecto" type="text" maxlength="60" placeholder="Casa, Timón, Ventas…"></label>
+    <label>Nota <small>(opcional)</small><textarea name="nota" rows="3" maxlength="2000" placeholder="Contexto breve"></textarea></label>
+    <div class="dialogo-acciones">
+      <button class="boton-suave" type="button" data-cerrar-dialogo>Cancelar</button>
+      <button class="boton-primario" value="guardar">Guardar</button>
     </div>
   </form>
 </dialog>
@@ -262,6 +284,7 @@
 
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
+<script src="/texto.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

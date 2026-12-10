@@ -21,6 +21,7 @@ import queue
 import re
 import select
 import shutil
+import socket
 import signal
 import struct
 import subprocess
@@ -98,7 +99,13 @@ def leer_json_cuerpo(handler: BaseHTTPRequestHandler, limite: int = 4 * 1024 * 1
     crudo = handler.rfile.read(largo)
     if not crudo:
         return {}
-    return json.loads(crudo.decode("utf-8"))
+    try:
+        datos = json.loads(crudo.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("El cuerpo no es JSON válido.") from error
+    if not isinstance(datos, dict):
+        raise ValueError("El cuerpo debe ser un objeto JSON.")
+    return datos
 
 
 # --------------------------------------------------------------------------
@@ -126,7 +133,10 @@ SEMILLA = [
 def _normalizar_tarea(datos: dict, base: dict | None = None) -> dict:
     tarea = dict(base or {})
     if "titulo" in datos:
-        tarea["titulo"] = str(datos["titulo"]).strip()[:200]
+        limpio = str(datos["titulo"]).strip()[:200]
+        if not limpio:
+            raise ValueError("La tarea necesita un título.")
+        tarea["titulo"] = limpio
     tarea.setdefault("titulo", "Sin título")
     if "proyecto" in datos:
         tarea["proyecto"] = str(datos["proyecto"] or "").strip()[:60]
@@ -205,6 +215,7 @@ class Terminal:
         self.cols, self.rows = 120, 32
         self.historial: list[str] = []
         self.historial_largo = 0
+        self.seq = 0
         self.suscriptores: list[queue.Queue] = []
         self.candado = threading.Lock()
         self.decodificador = codecs.getincrementaldecoder("utf-8")("replace")
@@ -233,8 +244,12 @@ class Terminal:
 
     # -- E/S -------------------------------------------------------------
     def _avisar(self, evento: dict) -> None:
+        evento = dict(evento)
+        evento.setdefault("id", self.id)
         with self.candado:
             destinos = list(self.suscriptores)
+        with _candado_globales:
+            destinos += list(_globales)
         for cola in destinos:
             try:
                 cola.put_nowait(evento)
@@ -261,6 +276,7 @@ class Terminal:
             if not texto:
                 continue
             with self.candado:
+                self.seq += 1
                 self.historial.append(texto)
                 self.historial_largo += len(texto)
                 while self.historial_largo > MAX_HISTORIAL and self.historial:
@@ -273,7 +289,7 @@ class Terminal:
                         self.historial[0] = primero[sobra:]
                         self.historial_largo -= sobra
                         break
-            self._avisar({"tipo": "salida", "d": texto})
+            self._avisar({"tipo": "salida", "d": texto, "n": self.seq})
         self._terminar()
 
     def _terminar(self) -> None:
@@ -299,7 +315,12 @@ class Terminal:
     def escribir(self, datos: str) -> None:
         if not self.viva:
             raise OSError("terminal cerrada")
-        os.write(self.fd, datos.encode("utf-8"))
+        pendiente = datos.encode("utf-8")
+        while pendiente:
+            escrito = os.write(self.fd, pendiente)
+            if escrito <= 0:
+                raise OSError("no se pudo escribir en la terminal")
+            pendiente = pendiente[escrito:]
 
     def redimensionar(self, cols: int, filas: int) -> None:
         self.cols = max(20, min(500, int(cols)))
@@ -337,9 +358,9 @@ class Terminal:
             if cola in self.suscriptores:
                 self.suscriptores.remove(cola)
 
-    def instantanea(self) -> str:
+    def instantanea(self) -> tuple[str, int]:
         with self.candado:
-            return "".join(self.historial)
+            return "".join(self.historial), self.seq
 
     def ficha(self) -> dict:
         return {
@@ -357,6 +378,8 @@ class Terminal:
 
 _terminiales: dict[str, Terminal] = {}
 _candado_terminiales = threading.Lock()
+_globales: list[queue.Queue] = []
+_candado_globales = threading.Lock()
 
 
 def terminales_lista() -> list[dict]:
@@ -420,6 +443,20 @@ def http_json(url: str, datos: dict | None = None, cabeceras: dict | None = None
                                       method="POST" if cuerpo else "GET")
     with urllib.request.urlopen(peticion, timeout=tiempo) as respuesta:
         return json.loads(respuesta.read().decode("utf-8"))
+
+
+def opencode_vivo() -> dict:
+    if not opencode_clave():
+        return {"ok": False, "error": "sin clave"}
+    partes = urlsplit(OPENCODE)
+    host = partes.hostname or "127.0.0.1"
+    puerto = partes.port or (443 if partes.scheme == "https" else 80)
+    try:
+        with socket.create_connection((host, puerto), timeout=0.6):
+            pass
+        return {"ok": True, "error": ""}
+    except OSError:
+        return {"ok": False, "error": "sin respuesta"}
 
 
 def opencode_sesiones() -> dict:
@@ -557,7 +594,7 @@ class Manejador(BaseHTTPRequestHandler):
                 "puerto": PUERTO,
                 "python": sys.version.split()[0],
                 "ollama": ollama_modelos(),
-                "opencode": {"ok": bool(opencode_clave())},
+                "opencode": opencode_vivo(),
                 "opencode_url": OPENCODE,
                 "voz": {"local": WHISPER.exists(), "modelo": WHISPER_MODELO},
                 "casa": str(Path.home()),
@@ -585,6 +622,10 @@ class Manejador(BaseHTTPRequestHandler):
                                  "modelo": WHISPER_MODELO})
             return
 
+        if ruta == "/api/flujo":
+            self._flujo_global()
+            return
+
         m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)/flujo", ruta)
         if m:
             self._flujo_terminal(m.group(1))
@@ -601,9 +642,13 @@ class Manejador(BaseHTTPRequestHandler):
         cola = term.suscribir()
         self._sse_inicio()
         try:
+            historial, secuencia = term.instantanea()
             if not self._sse({"tipo": "listo", "id": tid,
-                              "historial": term.instantanea(),
+                              "historial": historial, "n": secuencia,
                               "viva": term.viva, "codigo": term.codigo}):
+                return
+            if not term.viva:
+                self._sse({"tipo": "fin", "id": tid, "codigo": term.codigo})
                 return
             while True:
                 try:
@@ -618,6 +663,39 @@ class Manejador(BaseHTTPRequestHandler):
                     return
         finally:
             term.desuscribir(cola)
+
+    def _flujo_global(self) -> None:
+        self._sse_inicio()
+        cola: queue.Queue = queue.Queue(maxsize=6000)
+        with _candado_globales:
+            _globales.append(cola)
+        try:
+            with _candado_terminiales:
+                terminales = list(_terminiales.values())
+            cortes: dict[str, int] = {}
+            for term in terminales:
+                historial, secuencia = term.instantanea()
+                cortes[term.id] = secuencia
+                if not self._sse({"tipo": "listo", "id": term.id,
+                                  "historial": historial, "n": secuencia,
+                                  "viva": term.viva, "codigo": term.codigo}):
+                    return
+            while True:
+                try:
+                    evento = cola.get(timeout=15)
+                except queue.Empty:
+                    if not self._sse({"tipo": "latido"}):
+                        return
+                    continue
+                if (evento.get("tipo") == "salida"
+                        and evento.get("n", 0) <= cortes.get(evento.get("id"), -1)):
+                    continue
+                if not self._sse(evento):
+                    return
+        finally:
+            with _candado_globales:
+                if cola in _globales:
+                    _globales.remove(cola)
 
     # -- POST / PATCH / DELETE ------------------------------------------
     def do_POST(self) -> None:
@@ -686,10 +764,17 @@ class Manejador(BaseHTTPRequestHandler):
             if not term:
                 self.responder_error("Esa terminal no existe", 404)
                 return
+            if not term.viva:
+                self.responder_error("La terminal ya terminó.", 409)
+                return
             datos_entrada = datos.get("datos", "")
             if isinstance(datos_entrada, list):
                 datos_entrada = "".join(str(x) for x in datos_entrada)
-            term.escribir(str(datos_entrada))
+            try:
+                term.escribir(str(datos_entrada))
+            except OSError:
+                self.responder_error("La terminal ya terminó.", 409)
+                return
             self.responder_json({"ok": True})
             return
 
@@ -751,6 +836,8 @@ class Manejador(BaseHTTPRequestHandler):
             self.responder_error("Ruta no encontrada", 404)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
+        except ValueError as error:
+            self.responder_error(str(error), 400)
         except Exception as error:
             log("PATCH", ruta, "→", error)
             try:
@@ -832,6 +919,13 @@ class Manejador(BaseHTTPRequestHandler):
     # -- dictado local ---------------------------------------------------
     def _transcribir(self) -> None:
         if not WHISPER.exists():
+            try:
+                sobran = min(int(self.headers.get("Content-Length") or 0), 4 * 1024 * 1024)
+                if sobran:
+                    self.rfile.read(sobran)
+            except (ValueError, OSError):
+                pass
+            self.close_connection = True
             self.responder_error(
                 "El dictado local necesita whisper-ctranslate2 en ~/.local/bin.", 503)
             return
@@ -911,7 +1005,22 @@ class Manejador(BaseHTTPRequestHandler):
         with _candado_terminiales:
             term = _terminiales.get(tid)
         if not term:
-            self.responder_error("Esa terminal no existe o ya se cerró.", 404)
+            html = ("<!doctype html><html lang=es><meta charset=utf-8>"
+                    "<title>Terminal no encontrada · Timón</title>"
+                    "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;"
+                    "background:#f4eee3;color:#241a16;font:15px/1.6 Poppins,system-ui,sans-serif\">"
+                    "<main style=\"text-align:center;padding:32px\">"
+                    "<p style=\"letter-spacing:.2em;text-transform:uppercase;font-size:11px;"
+                    "color:#756657\">Timón</p>"
+                    "<h1 style=\"font-family:Georgia,serif;color:#500000;font-size:32px;"
+                    "margin:8px 0 12px\">Esta terminal ya no existe</h1>"
+                    "<p style=\"color:#6f5f51;max-width:38ch;margin:0 auto 22px\">"
+                    "Se cerró o el servidor se reinició. Las terminales viven en memoria.</p>"
+                    "<a href=\"/\" style=\"color:#500000;font-weight:600\">Volver a Timón</a>"
+                    "</main>").encode("utf-8")
+            self._cabeceras(404, "text/html; charset=utf-8", len(html),
+                            {"Cache-Control": "no-store"})
+            self.wfile.write(html)
             return
         html = (PUBLICO / "compartir.html").read_bytes()
         self._cabeceras(200, "text/html; charset=utf-8", len(html),

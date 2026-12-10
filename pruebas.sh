@@ -68,6 +68,29 @@ comprobar "tarea inexistente" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X
 comprobar "ruta rara" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/no-existe")"
 comprobar "travesía de rutas" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/../servidor.py")"
 comprobar "cuerpo inválido" "400" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/tareas" -H 'Content-Type: application/json' -d '{malo}')"
+comprobar "cuerpo no-objeto" "400" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/tareas" -H 'Content-Type: application/json' -d '[]')"
+TAREA2=$(curl -s -X POST "$BASE/api/tareas" -H 'Content-Type: application/json' -d '{"titulo":"vacío"}' | json 'd["tarea"]["id"]')
+comprobar "título vacío" "400" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/tareas/$TAREA2" -H 'Content-Type: application/json' -d '{"titulo":""}')"
+curl -s -X DELETE "$BASE/api/tareas/$TAREA2" >/dev/null
+
+TERM2=$(curl -s -X POST "$BASE/api/terminales" -H 'Content-Type: application/json' -d '{"titulo":"corta","argv":["bash","-lc","exit 0"]}' | json 'd["terminal"]["id"]')
+sleep 0.8
+comprobar "terminal terminada" "409" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/terminales/$TERM2/entrada" -H 'Content-Type: application/json' -d '{"datos":"x"}')"
+
+NODO="$(command -v node || true)"
+if [ -z "$NODO" ] && [ -x "$HOME/runtime/node-v26.13.0-linux-x64/bin/node" ]; then
+  NODO="$HOME/runtime/node-v26.13.0-linux-x64/bin/node"
+fi
+if [ -n "$NODO" ] && [ -f pruebas-cliente.mjs ]; then
+  SALIDA_CLIENTE="$("$NODO" pruebas-cliente.mjs 2>&1)"
+  if echo "$SALIDA_CLIENTE" | grep -q "0 fallan"; then
+    PASA=$((PASA+1)); echo "  ok   corrección del dictado"
+  else
+    FALLA=$((FALLA+1)); echo "  FALLA corrección del dictado"; echo "$SALIDA_CLIENTE" | tail -6
+  fi
+else
+  echo "  (la corrección del dictado no se prueba: falta node en PATH)"
+fi
 
 echo
 echo "  $PASA pasan · $FALLA fallan"

@@ -28,12 +28,15 @@ const estado = {
   terminales: [],
   activa: null,
   paneles: new Map(),
+  instantaneas: new Map(),
+  flujoGlobal: null,
   sesiones: [],
   busqueda: "",
   modelos: [],
   hilo: leer("hilo", []),
   iaOcupada: false,
   tareasCargadas: false,
+  tareaEditando: null,
   opencodeUrl: "",
 };
 
@@ -269,30 +272,7 @@ async function alClicTarea(evento) {
       avisar("Tarea borrada.");
     } catch (e) { avisar(e.message, "malo"); }
   } else if (accion === "editar") {
-    const titulo = $(".titulo", tarjeta);
-    const original = t.titulo;
-    const entrada = document.createElement("input");
-    entrada.value = original;
-    entrada.className = "entrada-titulo";
-    entrada.style.cssText = "flex:1;min-width:0;border:0;border-bottom:1px solid var(--laton);background:transparent;font:inherit;padding:2px 0;outline:0";
-    titulo.replaceWith(entrada);
-    entrada.focus();
-    entrada.select();
-    let cerrado = false;
-    const cerrar = async (guardarSi) => {
-      if (cerrado) return;
-      cerrado = true;
-      const valor = entrada.value.trim();
-      if (guardarSi && valor && valor !== original) {
-        try { await guardarTarea(t, { titulo: valor }); return; } catch (e) { avisar(e.message, "malo"); }
-      }
-      pintarTareas();
-    };
-    entrada.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") { ev.preventDefault(); cerrar(true); }
-      if (ev.key === "Escape") cerrar(false);
-    });
-    entrada.addEventListener("blur", () => cerrar(true));
+    abrirDialogoTarea(t);
   } else if (accion === "paso") {
     if ($(".form-paso", tarjeta)) { $(".form-paso input", tarjeta).focus(); return; }
     const form = document.createElement("form");
@@ -309,6 +289,47 @@ async function alClicTarea(evento) {
     });
     $("input", form).addEventListener("keydown", (ev) => { if (ev.key === "Escape") form.remove(); });
   }
+}
+
+function abrirDialogoTarea(tarea = null) {
+  estado.tareaEditando = tarea ? tarea.id : null;
+  const formulario = $("#form-tarea-editar");
+  const dialogo = $("#dialogo-tarea");
+  formulario.reset();
+  formulario.elements.titulo.value = tarea ? tarea.titulo : $("#entrada-tarea").value.trim();
+  formulario.elements.proyecto.value = tarea ? tarea.proyecto || "" : "";
+  formulario.elements.nota.value = tarea ? tarea.nota || "" : "";
+  $("h2", dialogo).textContent = tarea ? "Editar tarea" : "Nueva tarea";
+  dialogo.showModal();
+  setTimeout(() => formulario.elements.titulo.focus(), 40);
+}
+
+async function guardarDialogoTarea(evento) {
+  evento.preventDefault();
+  const formulario = $("#form-tarea-editar");
+  const datos = new FormData(formulario);
+  const cuerpo = {
+    titulo: String(datos.get("titulo") || "").trim(),
+    proyecto: String(datos.get("proyecto") || "").trim(),
+    nota: String(datos.get("nota") || "").trim(),
+  };
+  if (!cuerpo.titulo) { avisar("La tarea necesita un título.", "malo"); return; }
+  try {
+    if (estado.tareaEditando) {
+      const tarea = tareaPorId(estado.tareaEditando);
+      if (tarea) await guardarTarea(tarea, cuerpo);
+    } else {
+      const respuesta = await api("/api/tareas", { cuerpo });
+      estado.tareas.unshift(respuesta.tarea);
+      estado.filtro = "abiertas";
+      guardar("filtro", estado.filtro);
+      $$("#filtros .filtro").forEach((b) => b.classList.toggle("activo", b.dataset.filtro === estado.filtro));
+      $("#entrada-tarea").value = "";
+      pintarTareas();
+      avisar("Tarea creada.");
+    }
+    $("#dialogo-tarea").close();
+  } catch (e) { avisar(e.message, "malo"); }
 }
 
 async function crearTarea(titulo) {
@@ -409,7 +430,7 @@ function crearPanel(ficha, conectar = true) {
   terminal.loadAddon(ajuste);
   terminal.open($(".marco-terminal", panel));
 
-  const registro = { ficha, panel, terminal, ajuste, flujo: null, vivo: ficha.viva, buffer: "", temporizador: null, observador: null };
+  const registro = { ficha, panel, terminal, ajuste, vivo: ficha.viva, buffer: "", temporizador: null, observador: null };
   estado.paneles.set(ficha.id, registro);
 
   terminal.onData((d) => {
@@ -437,58 +458,90 @@ function crearPanel(ficha, conectar = true) {
   observar();
   setTimeout(() => ajustarPanel(ficha.id), 60);
 
-  if (conectar && ficha.viva) conectarFlujo(registro);
-  if (!ficha.viva) marcarApagada(registro);
-  else ajustarPanel(ficha.id);
+  const guardada = estado.instantaneas.get(ficha.id);
+  if (guardada) {
+    estado.instantaneas.delete(ficha.id);
+    aplicarSnapshot(registro, guardada);
+  } else if (!ficha.viva) {
+    marcarApagada(registro);
+  } else {
+    setTimeout(() => {
+      const marco = $(".marco-terminal", panel);
+      if (!registro.conSalida && marco) marco.classList.add("mudo");
+    }, 1400);
+  }
+  ajustarPanel(ficha.id);
   return registro;
 }
 
-function conectarFlujo(registro) {
-  if (registro.flujo) registro.flujo.close();
-  const flujo = new EventSource(`/api/terminales/${registro.ficha.id}/flujo`);
-  registro.flujo = flujo;
+function aplicarSnapshot(registro, dato) {
+  registro.terminal.reset();
+  if (dato.historial) registro.terminal.write(dato.historial);
+  registro.conSalida = !!dato.historial;
+  const marco = $(".marco-terminal", registro.panel);
+  if (marco) marco.classList.toggle("mudo", !dato.historial && dato.viva !== false);
+  if (dato.viva === false) {
+    marcarApagada(registro, dato.codigo);
+  } else {
+    registro.vivo = true;
+    $(".punto-vivo", registro.panel)?.classList.remove("apagado");
+  }
+  ajustarPanel(registro.ficha.id);
+}
 
+function marcarApagada(registro, codigo) {
+  registro.vivo = false;
+  try { registro.terminal.options.disableStdin = true; } catch (_) {}
+  registro.panel.classList.add("apagada");
+  $(".punto-vivo", registro.panel)?.classList.add("apagado");
+  const pestana = $(`.pestana[data-id="${registro.ficha.id}"] .punto-vivo`);
+  if (pestana) pestana.classList.add("apagado");
+  const titulo = $(".panel-titulo", registro.panel);
+  if (titulo && !titulo.textContent.includes("terminada")) {
+    titulo.textContent += " · terminada";
+  }
+}
+
+function conectarGlobal() {
+  if (estado.flujoGlobal) return;
+  const flujo = new EventSource("/api/flujo");
+  estado.flujoGlobal = flujo;
+  flujo.onopen = () => setTimeout(sincronizarVivas, 500);
   flujo.onmessage = (mensaje) => {
     let dato;
     try { dato = JSON.parse(mensaje.data); } catch (_) { return; }
     if (dato.tipo === "listo") {
-      registro.terminal.reset();
-      if (dato.historial) registro.terminal.write(dato.historial);
-      const marco = $(".marco-terminal", registro.panel);
-      if (!dato.historial) setTimeout(() => { if (!registro.conSalida) marco.classList.add("mudo"); }, 1200);
-      else { registro.conSalida = true; marco.classList.remove("mudo"); }
-      registro.vivo = dato.viva;
-      if (!dato.viva) marcarApagada(registro);
-      ajustarPanel(registro.ficha.id);
-      if (registro === estado.paneles.get(estado.activa)) registro.terminal.focus();
+      estado.instantaneas.set(dato.id, dato);
+      const registro = estado.paneles.get(dato.id);
+      if (registro) {
+        estado.instantaneas.delete(dato.id);
+        aplicarSnapshot(registro, dato);
+      }
     } else if (dato.tipo === "salida") {
+      const registro = estado.paneles.get(dato.id);
+      if (!registro) return;
       registro.conSalida = true;
-      $(".marco-terminal", registro.panel).classList.remove("mudo");
+      $(".marco-terminal", registro.panel)?.classList.remove("mudo");
       registro.terminal.write(dato.d);
     } else if (dato.tipo === "fin") {
-      registro.vivo = false;
-      marcarApagada(registro);
-      flujo.close();
-      registro.flujo = null;
-    }
-  };
-  flujo.onerror = () => {
-    if (registro.flujo && registro.flujo.readyState === EventSource.CLOSED) {
-      registro.vivo = false;
-      marcarApagada(registro);
+      const registro = estado.paneles.get(dato.id);
+      if (registro) marcarApagada(registro, dato.codigo);
     }
   };
 }
 
-function marcarApagada(registro) {
-  const punto = $(".punto-vivo", registro.panel);
-  if (punto) punto.classList.add("apagado");
-  const pestana = $(`.pestana[data-id="${registro.ficha.id}"] .punto-vivo`);
-  if (pestana) pestana.classList.add("apagado");
+async function sincronizarVivas() {
+  try {
+    const datos = await api("/api/terminales");
+    const vivas = new Set((datos.terminales || []).map((t) => t.id));
+    estado.paneles.forEach((registro, id) => {
+      if (registro.vivo && !vivas.has(id)) marcarApagada(registro);
+    });
+  } catch (_) {}
 }
 
 async function enviarEntrada(id, registro) {
-  if (!registro.buffer) return;
+  if (!registro.buffer || !registro.vivo) { registro.buffer = ""; return; }
   const datos = registro.buffer;
   registro.buffer = "";
   try {
@@ -526,6 +579,7 @@ function activarTerminal(id) {
     ajustarPanel(id);
     const registro = estado.paneles.get(id);
     if (registro && registro.vivo) registro.terminal.focus();
+    else if (registro) registro.terminal.blur();
   });
 }
 
@@ -555,7 +609,6 @@ async function cerrarTerminal(id) {
   if (!registro) return;
   if (registro.vivo && !confirm("¿Cerrar esta terminal? Se detendrá lo que esté corriendo.")) return;
   try { await api(`/api/terminales/${id}`, { metodo: "DELETE" }); } catch (_) {}
-  if (registro.flujo) registro.flujo.close();
   if (registro.observador) registro.observador.disconnect();
   registro.terminal.dispose();
   registro.panel.remove();
@@ -873,9 +926,7 @@ function cerrarDictado() {
 
 function capitalizar(texto) {
   if (!$("#dictado-corregir").checked) return texto;
-  return texto
-    .replace(/^([a-záéíóúüñ])/, (c) => c.toUpperCase())
-    .replace(/([.!?…]\s+)([a-záéíóúüñ])/g, (m, a, b) => a + b.toUpperCase());
+  return capitalizarTexto(texto);
 }
 
 function relojDictado() {
@@ -920,17 +971,8 @@ function pintarDictado() {
 const datosVoz = { local: false, modelo: "" };
 
 function corregir(texto) {
-  if (!$("#dictado-corregir").checked) return texto;
-  let s = String(texto).trim();
-  const cambios = [
-    [/\bopen ?code\b/gi, "OpenCode"], [/\bkathenix\b/gi, "Kathenix"], [/\btimon\b/gi, "Timón"],
-    [/\bwhatsapp\b/gi, "WhatsApp"], [/\bchat ?gpt\b/gi, "ChatGPT"], [/\bopen ?ai\b/gi, "OpenAI"],
-  ];
-  for (const [patron, valor] of cambios) s = s.replace(patron, valor);
-  s = s.replace(/\s+([,.;:!?])/g, "$1")
-       .replace(/([,.;:!?])(?=[^\s.,;:!?…])/g, "$1 ")
-       .replace(/\s{2,}/g, " ");
-  return s;
+  if (!$("#dictado-corregir").checked) return String(texto).trim();
+  return corregirTexto(texto);
 }
 
 function pegarTrozo(trozo, esFinal) {
@@ -1113,7 +1155,9 @@ async function cargarEstado() {
     }
     estado.opencodeUrl = datos.opencode_url || `http://${location.hostname}:49374`;
     $("#latido-opencode").className = "latido " + (datos.opencode?.ok ? "bien" : "mal");
-    $("#texto-opencode").textContent = datos.opencode?.ok ? "servidor listo" : "sin clave";
+    $("#texto-opencode").textContent = datos.opencode?.ok
+      ? "servidor listo"
+      : (datos.opencode?.error || "sin respuesta");
   } catch (e) {
     $("#latido-ollama").className = "latido mal";
     avisar("El servidor de Timón no responde.", "malo");
@@ -1128,6 +1172,13 @@ function conectarEventos() {
     $$(".filtro").forEach((x) => x.classList.toggle("activo", x === b));
     pintarTareas();
   }));
+
+  document.addEventListener("click", (e) => {
+    const cerrar = e.target.closest("[data-cerrar-dialogo]");
+    if (cerrar) cerrar.closest("dialog")?.close();
+  });
+  $("#form-tarea-editar").addEventListener("submit", guardarDialogoTarea);
+  $("#btn-detalles").addEventListener("click", () => abrirDialogoTarea(null));
 
   $("#form-tarea").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1275,6 +1326,7 @@ async function iniciar() {
   conectarEventos();
   pintarAccionesCabecera();
   ir("tareas");
+  conectarGlobal();
   await Promise.all([cargarTareas(), cargarEstado(), cargarTerminales()]);
   pintarDictado();
   cargarModelos();

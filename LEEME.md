@@ -41,7 +41,9 @@ Para la red local: `./run.sh --host 0.0.0.0`, y desde el móvil
 - El círculo de la izquierda marca la tarea como hecha (se tacha).
 - **Paso** añade subtareas; el progreso se calcula solo.
 - El reloj la pone **en curso**.
-- El lápiz edita el título; la papelera borra (con confirmación).
+- El botón **+** junto a Añadir abre una tarea con proyecto y nota; el lápiz
+  edita título, proyecto y nota de una tarea ya creada.
+- La papelera borra (con confirmación).
 
 ## 4. Dictado
 
