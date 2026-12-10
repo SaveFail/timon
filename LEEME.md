@@ -32,6 +32,11 @@ Con el lanzador del menú se abre igual. La app no usa navegador.
 - **Barra lateral**: `Ctrl+B` o el botón de menú para ocultarla y recuperarla.
 - **Pantalla completa**: `Ctrl+Shift+F` o `F11`. Desaparecen rail, cabecera,
   pestañas y título. Se sale con el botón flotante «Salir» o el mismo atajo.
+- **Barra de chat** (abajo): escribe o dicta y pulsa **Enter**; el texto se
+  teclea en la terminal activa y se ejecuta, igual que si lo escribieras. La
+  etiqueta de la izquierda dice a cuál va (**→ Terminal 1**, **→ Shell**…). Con
+  dos terminales juntas, recibe la que tenga el foco. No aparece en pantalla
+  completa.
 - Los procesos que dejes abiertos se terminan al cerrar la app.
 
 ## 4. Personalizar
@@ -69,8 +74,12 @@ sola al marcar una tarea. Aparece cuando la ventana tiene al menos 900 px de anc
 si estrechas o escondes la barra, se oculta.
 
 El **aviso flotante** de abajo a la izquierda ya no lista procesos: solo aparece
-cuando la IA termina con una pregunta, con botones para responder en el momento
-(**Abrir** lleva a la pantalla correspondiente), y para los recordatorios.
+cuando la IA termina con una pregunta y para los recordatorios. En el aviso:
+
+- **Opciones**: los botones responden y la respuesta se envía al chat.
+- **Otra respuesta**: escribe o dicta en la barra del aviso y pulsa **Enter**.
+- **Abrir**: da la pregunta por atendida (el aviso desaparece y no vuelve) y
+  lleva al chat con la pregunta preparada.
 
 - **Mover**: arrastra desde el asa ⋮⋮; la posición queda guardada.
 - **Quitar**: la X. Para recuperarlo, la campana de la cabecera.

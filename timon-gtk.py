@@ -148,7 +148,8 @@ def cargar_todas_decisiones() -> list[dict]:
 
 
 def cargar_decisiones() -> list[dict]:
-    return [d for d in cargar_todas_decisiones() if not d.get("respuesta")]
+    return [d for d in cargar_todas_decisiones()
+            if not d.get("respuesta") and not d.get("atendida")]
 
 
 def guardar_decisiones(decisiones: list[dict]) -> None:
@@ -491,6 +492,7 @@ class Ventana(Gtk.ApplicationWindow):
         self.notif_oculta = False
         self._recordatorio_id = None
         self._notif_arrastre = None
+        self._notif_firma = None
         self._construir()
         self.connect("key-press-event", self._tecla)
         self.connect("size-allocate", lambda *_: self._ajustar_rail_tareas())
@@ -638,7 +640,7 @@ class Ventana(Gtk.ApplicationWindow):
 
         self.notif = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         con_estilo(self.notif, "notificacion")
-        self.notif.set_size_request(300, -1)
+        self.notif.set_size_request(320, -1)
         cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.notif_cab_evento = Gtk.EventBox()
         self.notif_cab_evento.set_visible_window(False)
@@ -759,7 +761,79 @@ class Ventana(Gtk.ApplicationWindow):
         self.stack_terminal.add_named(self.notebook, "pestanas")
         caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         caja.pack_start(self.stack_terminal, True, True, 0)
+        caja.pack_start(self._barra_compose(), False, False, 0)
         return caja
+
+    def _barra_compose(self) -> Gtk.Widget:
+        """Barra de chat para escribir o dictar a la terminal activa."""
+        barra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        con_estilo(barra, "compose")
+        barra.set_margin_start(10)
+        barra.set_margin_end(10)
+        barra.set_margin_top(6)
+        barra.set_margin_bottom(6)
+        self.compose_destino = etiqueta("→", "compose-destino")
+        self.compose_destino.set_max_width_chars(14)
+        self.compose_destino.set_ellipsize(Pango.EllipsizeMode.END)
+        barra.pack_start(self.compose_destino, False, False, 0)
+        self.term_entrada = Gtk.Entry()
+        self.term_entrada.set_placeholder_text(
+            "Escribe o dicta para la terminal activa · Enter envía")
+        self.term_entrada.set_hexpand(True)
+        self.term_entrada.connect("focus-in-event", self._recordar_editable)
+        self.term_entrada.connect("activate", lambda *_: self.enviar_a_terminal())
+        con_estilo(self.term_entrada, "entrada")
+        barra.pack_start(self.term_entrada, True, True, 0)
+        mic = icono_boton("audio-input-microphone-symbolic",
+                          "Dictar para la terminal activa (el texto entra en la barra)")
+        mic.connect("clicked", lambda *_: self.alternar_dictado(self.term_entrada))
+        barra.pack_start(mic, False, False, 0)
+        enviar = Gtk.Button(label="Enviar")
+        con_estilo(enviar, "primario")
+        enviar.connect("clicked", lambda *_: self.enviar_a_terminal())
+        barra.pack_start(enviar, False, False, 0)
+        self.compose = barra
+        self.notebook.connect("switch-page", lambda *_: self._actualizar_destino())
+        return barra
+
+    def _terminal_destino(self):
+        """Devuelve (vte, nombre visible) de la terminal que recibe el texto."""
+        if self.stack_terminal.get_visible_child_name() == "dividida" and self.paneles_split:
+            foco = self.get_focus()
+            for indice, panel in enumerate(self.paneles_split):
+                if foco is panel["term"]:
+                    return panel["term"], f"Terminal {indice + 1}"
+            return self.paneles_split[0]["term"], "Terminal 1"
+        actual = self._terminal_actual()
+        if actual:
+            return actual["term"], actual["titulo"]
+        return None, "sin terminal"
+
+    def _actualizar_destino(self):
+        if not hasattr(self, "compose_destino"):
+            return
+        _term, nombre = self._terminal_destino()
+        self.compose_destino.set_markup(
+            f"<span foreground='{self.cfg['tenue']}'>→ {escapar(nombre)}</span>")
+
+    def enviar_a_terminal(self, texto: str | None = None):
+        if texto is None:
+            texto = self.term_entrada.get_text()
+        texto = str(texto).strip()
+        if not texto:
+            return
+        term, nombre = self._terminal_destino()
+        if term is None:
+            self.avisar("No hay una terminal activa.", malo=True)
+            return
+        try:
+            term.feed_child((texto + "\n").encode("utf-8"))
+        except Exception as error:
+            self.avisar(f"No pude enviar a la terminal: {error}", malo=True)
+            return
+        self.term_entrada.set_text("")
+        self.term_entrada.grab_focus()
+        self.avisar(f"Enviado a {nombre}.")
 
     def _estilo_vte(self, term):
         term.set_font(Pango.FontDescription(f"{self.cfg['fuente_term']} {self.cfg['tam_term']}"))
@@ -828,6 +902,7 @@ class Ventana(Gtk.ApplicationWindow):
         term.grab_focus()
         if self.completo:
             self.notebook.set_show_tabs(False)
+        self._actualizar_destino()
         return registro
 
     def _crear_paneles_split(self):
@@ -859,6 +934,7 @@ class Ventana(Gtk.ApplicationWindow):
             else:
                 self.paned.pack2(caja, True, False)
             if term is not None:
+                term.connect("focus-in-event", lambda *_: (self._actualizar_destino(), False)[1])
                 self.paneles_split.append({"caja": caja, "cab": cab, "term": term, "etiqueta": etiqueta})
         self.paned.show_all()
         self._refrescar_cabeceras_split()
@@ -884,6 +960,7 @@ class Ventana(Gtk.ApplicationWindow):
             self.bt_dividir.get_style_context().remove_class("activo")
             self._enfocar_terminal()
         self._refrescar_cabeceras_split()
+        self._actualizar_destino()
 
     def _refrescar_cabeceras_split(self):
         for panel in self.paneles_split:
@@ -892,6 +969,7 @@ class Ventana(Gtk.ApplicationWindow):
     def _enfocar_split(self):
         if self.paneles_split:
             self.paneles_split[0]["term"].grab_focus()
+        self._actualizar_destino()
 
     def _terminal_terminada(self, registro):
         registro["viva"] = False
@@ -913,6 +991,7 @@ class Ventana(Gtk.ApplicationWindow):
                 self.alternar_completo(False)
         else:
             self._enfocar_terminal()
+        self._actualizar_destino()
 
     def _terminal_actual(self):
         indice = self.notebook.get_current_page()
@@ -1013,6 +1092,9 @@ class Ventana(Gtk.ApplicationWindow):
         .rail-tarea:hover {{ background-color: {c['boton']}; }}
         .chip-tarea {{ color: {c['acento']}; border-color: {c['acento']}; }}
         .chip-tenue {{ color: {c['tenue']}; border-color: {c['borde']}; }}
+        .compose {{ background-color: {c['superficie']}; border-top: 1px solid {c['borde']}; }}
+        .compose-destino {{ color: {c['tenue']}; font-size: {max(9, int(c['tam_ui']) - 2)}px; }}
+        .notif-entrada {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
         """
 
     def _aplicar_css(self):
@@ -1083,6 +1165,7 @@ class Ventana(Gtk.ApplicationWindow):
             self.notebook.set_show_tabs(False)
             self.boton_salir.show()
             self.notif.hide()
+            self.compose.hide()
             self.fullscreen()
             self._refrescar_cabeceras_split()
             GLib.idle_add(self._enfocar_split if self.stack_terminal.get_visible_child_name() == "dividida"
@@ -1095,6 +1178,7 @@ class Ventana(Gtk.ApplicationWindow):
             self.rail.set_visible(bool(self.cfg.get("sidebar_visible", True)))
             self.notebook.set_show_tabs(True)
             self._refrescar_cabeceras_split()
+            self.compose.show_all()
             self._refrescar_notificacion()
             GLib.timeout_add(80, self._enfocar_split if self.stack_terminal.get_visible_child_name() == "dividida"
                              else self._enfocar_terminal)
@@ -1496,12 +1580,17 @@ class Ventana(Gtk.ApplicationWindow):
         if self.completo or self.notif_oculta:
             self.notif.hide()
             return True
-        for hijo in self.notif_cuerpo.get_children():
-            hijo.destroy()
         decisiones = cargar_decisiones()
         if not decisiones:
             self.notif.hide()
+            self._notif_firma = None
             return True
+        firma = tuple((d.get("id"), d.get("pregunta")) for d in decisiones)
+        if firma == getattr(self, "_notif_firma", None) and self.notif.get_visible():
+            return True  # nada nuevo: no se rehace (no borra lo que estás escribiendo)
+        self._notif_firma = firma
+        for hijo in self.notif_cuerpo.get_children():
+            hijo.destroy()
         self.notif.show()
         cfg = self.cfg
         self.notif_titulo.set_markup(
@@ -1531,12 +1620,46 @@ class Ventana(Gtk.ApplicationWindow):
         abrir.connect("clicked", lambda _b, d=decision: self.abrir_decision(d))
         fila.pack_end(abrir, False, False, 0)
         caja.pack_start(fila, False, False, 0)
+
+        respuesta = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        entrada = Gtk.Entry()
+        entrada.set_placeholder_text("Escribe o dicta tu respuesta · Enter envía")
+        entrada.set_width_chars(10)
+        entrada.set_hexpand(True)
+        entrada.connect("focus-in-event", self._recordar_editable)
+        entrada.connect("activate", lambda e, d=decision: self._responder_escrito(d, e.get_text()))
+        con_estilo(entrada, "notif-entrada")
+        respuesta.pack_start(entrada, True, True, 0)
+        mic = icono_boton("audio-input-microphone-symbolic", "Dictar la respuesta")
+        mic.set_margin_end(2)
+        mic.connect("clicked", lambda *_: self.alternar_dictado(entrada))
+        respuesta.pack_start(mic, False, False, 0)
+        enviar = Gtk.Button(label="Enviar")
+        con_estilo(enviar, "notif-opcion")
+        enviar.connect("clicked", lambda *_: self._responder_escrito(decision, entrada.get_text()))
+        respuesta.pack_start(enviar, False, False, 0)
+        caja.pack_start(respuesta, False, False, 0)
         self.notif_cuerpo.pack_start(caja, False, False, 0)
 
         self.notif.show_all()
         return True
 
+    def _responder_escrito(self, decision: dict, texto: str):
+        texto = (texto or "").strip()
+        if not texto:
+            return
+        self.responder_decision(decision, texto)
+
     def abrir_decision(self, decision: dict):
+        # Se da por atendida: el aviso desaparece y no vuelve a salir.
+        decisiones = cargar_todas_decisiones()
+        for guardada in decisiones:
+            if guardada.get("id") == decision.get("id"):
+                guardada["atendida"] = ahora()
+                break
+        guardar_decisiones(decisiones)
+        self._notif_firma = None
+        self._refrescar_notificacion()
         vista = decision.get("vista") or "ia"
         self.ir(vista if vista in {"terminal", "tareas", "ia", "opencode"} else "ia")
         if vista == "ia" and hasattr(self, "ia_entrada"):

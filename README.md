@@ -16,6 +16,9 @@ navegador, sin Electron y sin servidores de por medio.
   `Ctrl+Shift+T`.
 - **Dos terminales a la vez**: modo dividido en horizontal o vertical. En
   pantalla completa se ven las dos a la vez.
+- **Barra de chat de la terminal**: escribe o dicta y **Enter** envía la
+  instrucción a la terminal activa (shell, `opencode` o cualquier TUI), como si
+  la tecleases. Muestra el destino y mantiene el foco para seguir escribiendo.
 - **Barra lateral plegable** con `Ctrl+B` o el botón del menú.
 - **Pantalla completa** con `F11` o `Ctrl+Shift+F`: desaparecen el rail, la
   cabecera, las pestañas y el título; queda la terminal sola. Se sale con el
@@ -34,8 +37,9 @@ navegador, sin Electron y sin servidores de por medio.
 - **Personalización en vivo**: colores, tipografías, tamaños, densidad, ancho de
   la barra, imagen de la barra, paleta del terminal y distribución. Todo con
   vista previa y guardado automático.
-- **Aviso flotante** abajo a la izquierda: solo para las preguntas de la IA (se
-  responden ahí mismo con botones) y los recordatorios.
+- **Aviso flotante** abajo a la izquierda: solo para las preguntas de la IA
+  (se responden ahí con botones, o escribiendo/dictando y Enter; Abrir la da por
+  atendida y lleva al chat) y los recordatorios.
 - **Tareas terminadas en la barra lateral**: debajo de OpenCode, las últimas
   tareas cerradas con ✓, su proyecto y cuánto hace que se cerraron. Cada fila
   abre Tareas; se refresca sola y con ↻ relee `data/tareas.json`.
@@ -118,22 +122,34 @@ No hay que reiniciar.
 ## Aviso de preguntas y recordatorios
 
 Abajo a la izquierda aparece un aviso cuando la **IA termina con una pregunta**:
-se responde ahí mismo con botones (Sí/No o las opciones que haya dado) y
-**Abrir** lleva a la pantalla correspondiente. Ya no lista procesos: las tareas
-viven en la pantalla Tareas y sus terminadas, en la barra lateral.
+las opciones se responden ahí mismo con botones y **se envían al chat**; si
+prefieres otra respuesta, escribe o dicta en la barra del aviso y pulsa **Enter**
+(equivale a pulsar Enviar). **Abrir** da la pregunta por atendida —el aviso
+desaparece y no vuelve— y lleva a la pantalla del chat con la pregunta
+preparada.
 
 El aviso se puede **arrastrar** desde el asa ⋮⋮ a cualquier parte de la ventana
 (la posición se guarda). La **X** lo quita y la campana de la cabecera lo vuelve
 a mostrar. El botón de **reloj** programa un recordatorio: cierra el aviso y lo
 reabre a los minutos que indiques (1–180).
 
-Otras herramientas pueden dejar preguntas en `data/decisiones.json` con este
-formato:
+Las preguntas se guardan en `data/decisiones.json`. Una entrada con `respuesta`
+o `atendida` ya no se muestra:
 
 ```json
 [{"id": "d1", "pregunta": "¿Aplico el cambio?", "opciones": ["Sí", "No"],
   "vista": "ia", "origen": "externo"}]
 ```
+
+## Barra de chat de la terminal
+
+Debajo de las terminales hay una barra con la etiqueta del destino (**→ Terminal
+1**, **→ Shell**…), un campo de texto y los botones de **micrófono** y **Enviar**.
+Lo que escribas o dictes se teclea en la terminal activa al pulsar **Enter**, tal
+cual como si lo escribieras a mano: sirve para el shell, para `opencode` o para
+cualquier TUI. El foco se queda en la barra, así que puedes mandar varias
+instrucciones seguidas. Con dos terminales juntas, el destino es la que tenga el
+foco. En pantalla completa la barra se oculta para dejar la terminal sola.
 
 ## Tareas terminadas en la barra lateral
 
