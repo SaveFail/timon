@@ -558,6 +558,7 @@ class Manejador(BaseHTTPRequestHandler):
                 "python": sys.version.split()[0],
                 "ollama": ollama_modelos(),
                 "opencode": {"ok": bool(opencode_clave())},
+                "opencode_url": OPENCODE,
                 "voz": {"local": WHISPER.exists(), "modelo": WHISPER_MODELO},
                 "casa": str(Path.home()),
             })
@@ -934,7 +935,12 @@ def main() -> None:
     PUERTO, HOST = args.puerto, args.host
 
     _leer_tareas()
-    servidor = ThreadingHTTPServer((HOST, PUERTO), Manejador)
+    try:
+        servidor = ThreadingHTTPServer((HOST, PUERTO), Manejador)
+    except OSError as error:
+        print(f"No pude abrir el puerto {PUERTO}: {error}. "
+              "¿Ya hay otro Timón corriendo? Prueba ./parar.sh", file=sys.stderr)
+        raise SystemExit(1)
     servidor.daemon_threads = True
     log(f"Timón en http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PUERTO}")
     try:

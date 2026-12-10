@@ -8,8 +8,8 @@ Las tareas viven en un archivo local, las terminales son PTY de verdad y la IA
 es cualquier modelo que tengas descargado en Ollama. También lee las sesiones de
 OpenCode y las abre como una pestaña más.
 
-![Tareas](capturas/tareas.png)
-![Terminales juntas](capturas/terminales.png)
+<img src="capturas/tareas.png" alt="Tareas con pasos y progreso" width="820">
+<img src="capturas/terminales.png" alt="Dos terminales en disposición juntas" width="820">
 
 ## Qué hace
 
@@ -97,6 +97,7 @@ El puerto y las direcciones se cambian por entorno:
 
 ```bash
 TIMON_PUERTO=8097 TIMON_OLLAMA=http://127.0.0.1:11434 ./run.sh
+TIMON_OPENCODE=http://127.0.0.1:49374 TIMON_WHISPER_MODELO=medium ./run.sh
 ```
 
 ## Deuda conocida

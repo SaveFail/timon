@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 RAIZ="$(pwd)"
+PUERTO="${TIMON_PUERTO:-8096}"
 PY="$(command -v python3 || true)"
 if [ -z "$PY" ]; then echo "Falta python3."; exit 1; fi
 
@@ -18,7 +19,7 @@ WorkingDirectory=$RAIZ
 ExecStart=$PY $RAIZ/servidor.py
 Restart=on-failure
 RestartSec=3
-Environment=TIMON_PUERTO=8096
+Environment=TIMON_PUERTO=$PUERTO
 
 [Install]
 WantedBy=default.target
@@ -37,7 +38,7 @@ cat > ~/.local/share/applications/timon.desktop <<DESKTOP
 Type=Application
 Name=Timón
 Comment=Cabina de trabajo: tareas, terminales e IA local
-Exec=bash -c 'google-chrome --app=http://127.0.0.1:8096 || xdg-open http://127.0.0.1:8096'
+Exec=bash -c 'google-chrome --app=http://127.0.0.1:$PUERTO || xdg-open http://127.0.0.1:$PUERTO'
 Icon=$HOME/.local/share/icons/timon.png
 Terminal=false
 Categories=Development;Utility;
@@ -46,5 +47,5 @@ DESKTOP
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 
 echo
-echo "Timón está en http://127.0.0.1:8096"
+echo "Timón está en http://127.0.0.1:$PUERTO"
 echo "Logs:  journalctl --user -u timon -f"

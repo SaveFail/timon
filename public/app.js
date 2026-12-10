@@ -34,6 +34,7 @@ const estado = {
   hilo: leer("hilo", []),
   iaOcupada: false,
   tareasCargadas: false,
+  opencodeUrl: "",
 };
 
 /* ─────────────────────────── red ─────────────────────────── */
@@ -277,7 +278,10 @@ async function alClicTarea(evento) {
     titulo.replaceWith(entrada);
     entrada.focus();
     entrada.select();
+    let cerrado = false;
     const cerrar = async (guardarSi) => {
+      if (cerrado) return;
+      cerrado = true;
       const valor = entrada.value.trim();
       if (guardarSi && valor && valor !== original) {
         try { await guardarTarea(t, { titulo: valor }); return; } catch (e) { avisar(e.message, "malo"); }
@@ -659,7 +663,7 @@ async function alClicSesion(evento) {
       ir("terminales");
     } catch (e) { avisar(e.message, "malo"); }
   } else if (accion === "web") {
-    window.open(`http://${location.hostname}:49374/`, "_blank", "noopener");
+    window.open(estado.opencodeUrl || `http://${location.hostname}:49374`, "_blank", "noopener");
   } else if (accion === "copiar") {
     try { await navigator.clipboard.writeText(sesion.id); avisar("Id copiado."); }
     catch (_) { avisar(sesion.id); }
@@ -924,7 +928,7 @@ function corregir(texto) {
   ];
   for (const [patron, valor] of cambios) s = s.replace(patron, valor);
   s = s.replace(/\s+([,.;:!?])/g, "$1")
-       .replace(/([,.;:!?])(?=[^\s])/g, "$1 ")
+       .replace(/([,.;:!?])(?=[^\s.,;:!?…])/g, "$1 ")
        .replace(/\s{2,}/g, " ");
   return s;
 }
@@ -982,6 +986,17 @@ function iniciarGoogle() {
   };
   r.onerror = (evento) => {
     if (evento.error === "no-speech") return;
+    if (evento.error === "language-not-supported") {
+      avisar("es-VE no está disponible; pruebo con es-ES.");
+      r.lang = "es-ES";
+      return;
+    }
+    if (evento.error === "network") {
+      dictado.activo = false;
+      pintarDictado();
+      avisar("El dictado del navegador necesita internet. Cambia a Local.", "malo");
+      return;
+    }
     if (evento.error === "not-allowed") {
       avisar("El navegador no dio permiso al micrófono.", "malo");
       cerrarDictado();
@@ -1096,6 +1111,7 @@ async function cargarEstado() {
       $("#latido-ollama").className = "latido mal";
       $("#texto-ollama").textContent = "detenido";
     }
+    estado.opencodeUrl = datos.opencode_url || `http://${location.hostname}:49374`;
     $("#latido-opencode").className = "latido " + (datos.opencode?.ok ? "bien" : "mal");
     $("#texto-opencode").textContent = datos.opencode?.ok ? "servidor listo" : "sin clave";
   } catch (e) {
