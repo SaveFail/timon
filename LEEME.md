@@ -67,6 +67,11 @@ procesos») con las tareas abiertas, el siguiente paso de cada proceso y un bot�
 siguen hasta cerrarse. Si la IA termina con una pregunta, aparece ahí con botones
 para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 
+- **Mover**: arrastra desde el asa ⋮⋮; la posición queda guardada.
+- **Quitar**: la X. Para recuperarlo, la campana de la cabecera.
+- **Recordatorio**: el reloj del aviso; elige minutos (1–180), el aviso se cierra
+  y vuelve a abrirse al cumplirse el tiempo.
+
 ## 6. IA local
 
 - La pestaña **IA local** usa Ollama en `127.0.0.1:11434`.

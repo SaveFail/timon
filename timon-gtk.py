@@ -62,6 +62,7 @@ CFG_DEFECTO = {
     "fuente_term": "JetBrains Mono", "tam_term": 12,
     "densidad": "normal", "sidebar": 230, "sidebar_visible": True,
     "sidebar_lado": "izquierda",
+    "notif_movida": False, "notif_x": 14, "notif_y": 14, "recordatorio_min": 5,
     "dividida": False, "dividida_vertical": False,
     "imagen_rail": "", "paleta": "timon",
 }
@@ -416,6 +417,9 @@ class Ventana(Gtk.ApplicationWindow):
         self.historial_ia: list[dict] = []
         self.ia_actual = ""
         self._aviso_id = 0
+        self.notif_oculta = False
+        self._recordatorio_id = None
+        self._notif_arrastre = None
         self._construir()
         self.connect("key-press-event", self._tecla)
         self.connect("destroy", lambda *_: self._parar_grabacion(silencioso=True))
@@ -450,6 +454,12 @@ class Ventana(Gtk.ApplicationWindow):
                                    "Ocultar o mostrar la barra lateral")
         self.bt_rail.connect("clicked", lambda *_: self.alternar_rail())
         self.hb.pack_start(self.bt_rail)
+
+        self.bt_notif = icono_boton(
+            icono_disponible(["preferences-system-notifications-symbolic", "alarm-symbolic"]),
+            "Mostrar u ocultar el aviso de tareas")
+        self.bt_notif.connect("clicked", lambda *_: self.alternar_notificacion())
+        self.hb.pack_end(self.bt_notif)
 
         self.bt_personalizar = icono_boton(
             icono_disponible(["preferences-desktop-theme-symbolic", "applications-graphics-symbolic"]),
@@ -529,18 +539,38 @@ class Ventana(Gtk.ApplicationWindow):
 
         self.notif = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         con_estilo(self.notif, "notificacion")
-        self.notif.set_halign(Gtk.Align.START)
-        self.notif.set_valign(Gtk.Align.END)
-        self.notif.set_margin_start(14)
-        self.notif.set_margin_bottom(14)
-        self.notif.set_size_request(286, -1)
+        self.notif.set_size_request(300, -1)
+        cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.notif_cab_evento = Gtk.EventBox()
+        self.notif_cab_evento.set_visible_window(False)
+        arrastre = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        grip = Gtk.Label(label="⋮⋮")
+        grip.set_tooltip_text("Arrastra desde aquí para mover el aviso")
+        con_estilo(grip, "notif-grip")
         self.notif_titulo = Gtk.Label()
         self.notif_titulo.set_xalign(0)
         con_estilo(self.notif_titulo, "notif-titulo")
-        self.notif.pack_start(self.notif_titulo, False, False, 0)
+        arrastre.pack_start(grip, False, False, 0)
+        arrastre.pack_start(self.notif_titulo, True, True, 0)
+        self.notif_cab_evento.add(arrastre)
+        self.notif_cab_evento.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK |
+            Gdk.EventMask.BUTTON_RELEASE_MASK)
+        self.notif_cab_evento.connect("button-press-event", self._notif_press)
+        self.notif_cab_evento.connect("motion-notify-event", self._notif_motion)
+        self.notif_cab_evento.connect("button-release-event", self._notif_release)
+        cab.pack_start(self.notif_cab_evento, True, True, 0)
+        self.bt_recordar = icono_boton(
+            icono_disponible(["alarm-symbolic", "appointment-new-symbolic"]),
+            "Programar un recordatorio")
+        self.bt_recordar.connect("clicked", lambda *_: self.abrir_recordatorio())
+        cab.pack_end(self.bt_recordar, False, False, 0)
+        self.bt_quitar_notif = icono_boton("window-close-symbolic", "Quitar el aviso")
+        self.bt_quitar_notif.connect("clicked", lambda *_: self.ocultar_notificacion())
+        cab.pack_end(self.bt_quitar_notif, False, False, 0)
+        self.notif.pack_start(cab, False, False, 0)
         self.notif_cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         self.notif.pack_start(self.notif_cuerpo, False, False, 0)
-        self.overlay.add_overlay(self.notif)
         self.notif.hide()
 
         self.aviso = Gtk.Label(label="")
@@ -563,7 +593,13 @@ class Ventana(Gtk.ApplicationWindow):
         self.derecha = derecha
         caja.pack_start(self.rail, False, False, 0)
         caja.pack_start(derecha, True, True, 0)
-        self.add(caja)
+        self.overlay_ventana = Gtk.Overlay()
+        self.overlay_ventana.add(caja)
+        self.add(self.overlay_ventana)
+        self.overlay_ventana.add_overlay(self.notif)
+        self.overlay_ventana.connect("size-allocate", lambda *_: self._colocar_notificacion())
+        self._colocar_notificacion()
+        GLib.idle_add(self._colocar_notificacion)
         self.show_all()
         self.aviso_reveal.set_reveal_child(False)
         self.boton_salir.hide()
@@ -912,12 +948,14 @@ class Ventana(Gtk.ApplicationWindow):
                 except Exception:
                     pass
         self.queue_draw()
+        self._colocar_notificacion()
 
     def alternar_rail(self, estado: bool | None = None):
         visible = (not self.rail.get_visible()) if estado is None else bool(estado)
         self.cfg["sidebar_visible"] = visible
         guardar_config(self.cfg)
         self.rail.set_visible(visible and not self.completo)
+        self._colocar_notificacion()
         if visible:
             self.bt_rail.get_style_context().add_class("activo")
         else:
@@ -1178,10 +1216,154 @@ class Ventana(Gtk.ApplicationWindow):
         fila.pack_start(cuerpo, True, True, 0)
         return fila
 
+    def _colocar_notificacion(self):
+        if not hasattr(self, "notif"):
+            return False
+        if self.cfg.get("notif_movida"):
+            x = int(self.cfg.get("notif_x", 14))
+            y = int(self.cfg.get("notif_y", 14))
+            self.notif.set_halign(Gtk.Align.START)
+            self.notif.set_valign(Gtk.Align.START)
+            self.notif.set_margin_start(x)
+            self.notif.set_margin_top(y)
+            self.notif.set_margin_bottom(0)
+            self.notif.set_margin_end(0)
+            GLib.idle_add(self._limitar_notificacion)
+        else:
+            ancho_rail = (int(self.cfg.get("sidebar", 230))
+                          if self.rail.get_visible()
+                          and self.cfg.get("sidebar_lado") != "derecha" else 0)
+            self.notif.set_halign(Gtk.Align.START)
+            self.notif.set_valign(Gtk.Align.END)
+            self.notif.set_margin_start(14 + ancho_rail)
+            self.notif.set_margin_bottom(14)
+            self.notif.set_margin_top(0)
+            self.notif.set_margin_end(0)
+        return False
+
+    def _limitar_notificacion(self):
+        if not self.cfg.get("notif_movida") or not hasattr(self, "overlay_ventana"):
+            return False
+        ancho_ventana = self.overlay_ventana.get_allocated_width()
+        alto_ventana = self.overlay_ventana.get_allocated_height()
+        ancho = self.notif.get_allocated_width()
+        alto = self.notif.get_allocated_height()
+        if ancho <= 1:
+            ancho = 300
+        if alto <= 1:
+            alto = 220
+        x = max(6, min(int(self.cfg.get("notif_x", 14)), max(6, ancho_ventana - ancho - 6)))
+        y = max(6, min(int(self.cfg.get("notif_y", 14)), max(6, alto_ventana - alto - 6)))
+        self.notif.set_margin_start(x)
+        self.notif.set_margin_top(y)
+        self.cfg["notif_x"] = x
+        self.cfg["notif_y"] = y
+        return False
+
+    def _notif_press(self, _widget, evento):
+        if evento.button != 1:
+            return False
+        alloc = self.notif.get_allocation()
+        self._notif_arrastre = (evento.x_root, evento.y_root, alloc.x, alloc.y,
+                                max(1, alloc.width), max(1, alloc.height))
+        self.notif.set_halign(Gtk.Align.START)
+        self.notif.set_valign(Gtk.Align.START)
+        self.notif.set_margin_start(alloc.x)
+        self.notif.set_margin_top(alloc.y)
+        self.notif.set_margin_bottom(0)
+        self.notif.set_margin_end(0)
+        return True
+
+    def _notif_motion(self, _widget, evento):
+        if not self._notif_arrastre:
+            return False
+        x0, y0, ax, ay, ancho, alto = self._notif_arrastre
+        ancho_ventana = self.overlay_ventana.get_allocated_width()
+        alto_ventana = self.overlay_ventana.get_allocated_height()
+        x = max(6, min(ax + int(evento.x_root - x0), max(6, ancho_ventana - ancho - 6)))
+        y = max(6, min(ay + int(evento.y_root - y0), max(6, alto_ventana - alto - 6)))
+        self.notif.set_margin_start(x)
+        self.notif.set_margin_top(y)
+        self.cfg["notif_x"] = x
+        self.cfg["notif_y"] = y
+        return True
+
+    def _notif_release(self, _widget, _evento):
+        if self._notif_arrastre:
+            self.cfg["notif_movida"] = True
+            guardar_config(self.cfg)
+            self._notif_arrastre = None
+        return True
+
+    def ocultar_notificacion(self):
+        self.notif_oculta = True
+        self.notif.hide()
+
+    def alternar_notificacion(self):
+        if self.notif_oculta:
+            self.notif_oculta = False
+            self._refrescar_notificacion()
+        else:
+            self.ocultar_notificacion()
+
+    def abrir_recordatorio(self):
+        dialogo = Gtk.Dialog(title="Recordatorio", transient_for=self, modal=True)
+        dialogo.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        dialogo.add_button("Programar", Gtk.ResponseType.OK)
+        caja = dialogo.get_content_area()
+        caja.set_spacing(8)
+        caja.set_margin_start(18)
+        caja.set_margin_end(18)
+        caja.set_margin_top(14)
+        caja.set_margin_bottom(10)
+        caja.pack_start(Gtk.Label(label="Cerrar el aviso y volver a mostrarlo en:"), False, False, 0)
+        fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        minutos = Gtk.SpinButton.new_with_range(1, 180, 1)
+        minutos.set_value(float(self.cfg.get("recordatorio_min", 5)))
+        fila.pack_start(minutos, False, False, 0)
+        fila.pack_start(Gtk.Label(label="minutos"), False, False, 0)
+        caja.pack_start(fila, False, False, 0)
+        caja.show_all()
+        if dialogo.run() == Gtk.ResponseType.OK:
+            valor = int(minutos.get_value())
+            dialogo.destroy()
+            self.programar_recordatorio(valor)
+        else:
+            dialogo.destroy()
+
+    def programar_recordatorio(self, minutos: int):
+        minutos = max(1, int(minutos))
+        if self._recordatorio_id is not None:
+            GLib.source_remove(self._recordatorio_id)
+            self._recordatorio_id = None
+        self.cfg["recordatorio_min"] = minutos
+        guardar_config(self.cfg)
+        self.notif_oculta = True
+        self.notif.hide()
+        self._recordatorio_id = GLib.timeout_add_seconds(
+            minutos * 60, self._disparar_recordatorio)
+        self.avisar(f"Recordatorio en {minutos} min.")
+
+    def _disparar_recordatorio(self):
+        self._recordatorio_id = None
+        self.notif_oculta = False
+        if self.completo:
+            self.alternar_completo(False)
+        self._refrescar_notificacion()
+        self.present()
+        if shutil.which("notify-send"):
+            try:
+                subprocess.Popen(["notify-send", "Timón", "Recordatorio de tareas"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+        self.avisar("Recordatorio: aquí está el aviso de nuevo.")
+        return False
+
     def _refrescar_notificacion(self):
         if not hasattr(self, "notif"):
             return True
-        if self.completo:
+        if self.completo or self.notif_oculta:
             self.notif.hide()
             return True
         for hijo in self.notif_cuerpo.get_children():

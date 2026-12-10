@@ -267,3 +267,14 @@ button.continuar {
 .notif-siguiente { font-size: 9px; }
 .notif-avanzar { padding: 2px 7px; font-size: 9px; }
 .tarjeta { box-shadow: 0 10px 22px -22px #000; }
+
+.notif-grip { color: #7d6a58; font-size: 10px; letter-spacing: 1px; }
+.notificacion button.icono {
+  background: transparent;
+  border: none;
+  padding: 1px;
+  color: #a08a73;
+  min-width: 18px;
+  min-height: 18px;
+}
+.notificacion button.icono:hover { background: rgba(255, 255, 255, .08); border-radius: 5px; }

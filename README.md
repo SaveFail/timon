@@ -121,6 +121,11 @@ punto de latón), el **siguiente paso** de cada uno y un botón **▶ Continuar*
 avanza y abre el chat correspondiente. Los procesos terminados se quedan 30
 segundos y desaparecen; los pendientes siguen hasta que se cierren.
 
+El aviso se puede **arrastrar** desde el asa ⋮⋮ a cualquier parte de la ventana
+(la posición se guarda). La **X** lo quita y la campana de la cabecera lo vuelve
+a mostrar. El botón de **reloj** programa un recordatorio: cierra el aviso y lo
+reabre a los minutos que indiques (1–180).
+
 Cuando la IA termina con una pregunta, la pregunta aparece en ese aviso con
 botones (Sí/No o las opciones que haya dado). Al pulsar una, la respuesta se
 envía a la IA. Si la decisión es compleja, **Abrir** lleva a IA con la pregunta
