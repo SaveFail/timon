@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Pruebas de humo de Timón. Levanta una instancia aparte en el puerto 8099 con
+# datos temporales; no toca tus tareas ni tus terminales.
+set -uo pipefail
+cd "$(dirname "$0")"
+
+PUERTO=8099
+BASE="http://127.0.0.1:$PUERTO"
+DATOS="$(mktemp -d /tmp/timon-pruebas.XXXXXX)"
+LOG="$DATOS/servidor.log"
+PASA=0
+FALLA=0
+
+TIMON_PUERTO=$PUERTO TIMON_DATOS="$DATOS" python3 servidor.py >"$LOG" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null; wait $PID 2>/dev/null; rm -rf "$DATOS"' EXIT
+
+for _ in $(seq 1 40); do
+  curl -sf "$BASE/api/estado" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+comprobar() { # nombre, esperado, real
+  if [ "$2" = "$3" ]; then PASA=$((PASA+1)); printf '  ok   %s\n' "$1"
+  else FALLA=$((FALLA+1)); printf '  FALLA %s\n        esperado: %s\n        obtenido: %s\n' "$1" "$2" "$3"; fi
+}
+
+json() { python3 -c "import json,sys;d=json.load(sys.stdin);print($1)" 2>/dev/null; }
+
+echo "Timón · pruebas"
+
+comprobar "estado responde" "True" "$(curl -s "$BASE/api/estado" | json 'd["ok"]')"
+comprobar "lista de tareas" "True" "$(curl -s "$BASE/api/tareas" | json 'd["ok"]')"
+
+TAREA=$(curl -s -X POST "$BASE/api/tareas" -H 'Content-Type: application/json' \
+  -d '{"titulo":"Prueba automática","proyecto":"timon","pasos":["uno","dos"]}' | json 'd["tarea"]["id"]')
+comprobar "crear tarea" "8" "${#TAREA}"
+
+comprobar "pasos guardados" "2" "$(curl -s "$BASE/api/tareas" | json '[t for t in d["tareas"] if t["id"]=="'"$TAREA"'"][0]["pasos"].__len__()')"
+
+curl -s -X POST "$BASE/api/tareas/$TAREA" -H 'Content-Type: application/json' \
+  -d '{"estado":"hecha"}' >/dev/null
+comprobar "marcar hecha" "hecha" "$(curl -s "$BASE/api/tareas" | json '[t for t in d["tareas"] if t["id"]=="'"$TAREA"'"][0]["estado"]')"
+
+curl -s -X POST "$BASE/api/tareas/$TAREA" -H 'Content-Type: application/json' \
+  -d '{"pasos":[{"texto":"uno","hecho":true},{"texto":"dos","hecho":false}]}' >/dev/null
+comprobar "paso completado" "True" "$(curl -s "$BASE/api/tareas" | json '[t for t in d["tareas"] if t["id"]=="'"$TAREA"'"][0]["pasos"][0]["hecho"]')"
+
+curl -s -X DELETE "$BASE/api/tareas/$TAREA" >/dev/null
+comprobar "borrar tarea" "0" "$(curl -s "$BASE/api/tareas" | json '[t for t in d["tareas"] if t["id"]=="'"$TAREA"'"].__len__()')"
+
+TERM=$(curl -s -X POST "$BASE/api/terminales" -H 'Content-Type: application/json' \
+  -d '{"titulo":"eco"}' | json 'd["terminal"]["id"]')
+comprobar "crear terminal" "9" "${#TERM}"
+
+sleep 0.5
+curl -s -X POST "$BASE/api/terminales/$TERM/entrada" -H 'Content-Type: application/json' \
+  -d '{"datos":"echo TIMON-ECO\n"}' >/dev/null
+sleep 0.5
+SALIDA=$(timeout 3 curl -sN "$BASE/api/terminales/$TERM/flujo" | grep -c 'TIMON-ECO')
+comprobar "la terminal responde" "1" "$SALIDA"
+
+comprobar "redimensionar" "200" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/terminales/$TERM/tamano" -H 'Content-Type: application/json' -d '{"cols":90,"filas":24}')"
+comprobar "cerrar terminal" "200" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/terminales/$TERM")"
+
+comprobar "id inexistente" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/terminales/nope/entrada" -H 'Content-Type: application/json' -d '{"datos":"x"}')"
+comprobar "tarea inexistente" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/tareas/nope")"
+comprobar "ruta rara" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/no-existe")"
+comprobar "travesía de rutas" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/../servidor.py")"
+comprobar "cuerpo inválido" "400" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/tareas" -H 'Content-Type: application/json' -d '{malo}')"
+
+echo
+echo "  $PASA pasan · $FALLA fallan"
+[ "$FALLA" -eq 0 ]

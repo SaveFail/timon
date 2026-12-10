@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timón · terminal compartida</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+  @font-face { font-family: "Poppins"; src: url("/fuentes/Poppins-Regular.ttf") format("truetype"); font-weight: 400; }
+  @font-face { font-family: "JetBrains Mono"; src: url("/fuentes/jetbrains-400.woff2") format("woff2"); font-weight: 400; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column;
+    background: #17110e; color: #e8ddc9; font-family: "Poppins", sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 18px;
+    background: #1d1612; border-bottom: 1px solid #2a1f19; font-size: 12px; }
+  header i { width: 7px; height: 7px; border-radius: 50%; background: #8fbf7f; }
+  header b { font-weight: 500; }
+  header span { color: #8b7763; font-family: "JetBrains Mono", monospace; font-size: 10.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header em { margin-left: auto; font-style: normal; font-size: 9.5px; letter-spacing: .12em;
+    text-transform: uppercase; color: #7d6a58; }
+  #marco { flex: 1; min-height: 0; padding: 10px 6px 8px 14px; }
+  #aviso { padding: 12px 18px; font-size: 12px; color: #d98b72; border-top: 1px solid #2a1f19; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <i></i>
+  <b id="titulo">Terminal</b>
+  <span id="cwd"></span>
+  <em>solo lectura</em>
+</header>
+<div id="marco"></div>
+<div id="aviso">La conexión se ha cortado.</div>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/compartir.js"></script>
+</body>
+</html>

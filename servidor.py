@@ -1,0 +1,952 @@
+#!/usr/bin/env python3
+"""Timón — cabina de trabajo local: tareas, terminales y modelos de IA.
+
+Solo biblioteca estándar. Sin dependencias, sin servicios externos.
+  - Terminales reales por PTY (varias a la vez, compartibles por SSE).
+  - Tareas con pasos y progreso, guardadas en data/tareas.json.
+  - Puente con Ollama (modelos locales) y con OpenCode (sesiones).
+  - Dictado local con whisper-ctranslate2 (el dictado del navegador va aparte).
+
+Arranque:  ./run.sh          (o  python3 servidor.py --puerto 8096)
+"""
+
+from __future__ import annotations
+
+import codecs
+import fcntl
+import json
+import os
+import pty
+import queue
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+RAIZ = Path(__file__).resolve().parent
+PUBLICO = RAIZ / "public"
+DATOS = Path(os.environ.get("TIMON_DATOS", RAIZ / "data"))
+ARCHIVO_TAREAS = DATOS / "tareas.json"
+PUERTO = int(os.environ.get("TIMON_PUERTO", "8096"))
+HOST = os.environ.get("TIMON_HOST", "127.0.0.1")
+
+OLLAMA = os.environ.get("TIMON_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
+OPENCODE = os.environ.get("TIMON_OPENCODE", "http://127.0.0.1:49374").rstrip("/")
+WHISPER = Path(os.environ.get(
+    "TIMON_WHISPER", str(Path.home() / ".local/bin/whisper-ctranslate2")))
+WHISPER_MODELO = os.environ.get("TIMON_WHISPER_MODELO", "small")
+OPENCODE_CONFIG = Path.home() / ".config/opencode/service.json"
+OPENCODE_BIN = Path.home() / ".opencode/bin/opencode"
+
+MAX_HISTORIAL = 160_000  # caracteres de scrollback por terminal
+MAX_TERMINALES = 24
+
+DATOS.mkdir(parents=True, exist_ok=True)
+
+TIPOS = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+# --------------------------------------------------------------------------
+# utilidades
+# --------------------------------------------------------------------------
+
+
+def ahora() -> float:
+    return time.time()
+
+
+def log(*partes: object) -> None:
+    print(time.strftime("%H:%M:%S"), *partes, flush=True)
+
+
+def json_seguro(valor) -> bytes:
+    return json.dumps(valor, ensure_ascii=False).encode("utf-8")
+
+
+def leer_json_cuerpo(handler: BaseHTTPRequestHandler, limite: int = 4 * 1024 * 1024) -> dict:
+    try:
+        largo = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        largo = 0
+    if largo <= 0:
+        return {}
+    if largo > limite:
+        raise ValueError("cuerpo demasiado grande")
+    crudo = handler.rfile.read(largo)
+    if not crudo:
+        return {}
+    return json.loads(crudo.decode("utf-8"))
+
+
+# --------------------------------------------------------------------------
+# tareas
+# --------------------------------------------------------------------------
+
+_candado_tareas = threading.RLock()
+_tareas: list[dict] = []
+
+SEMILLA = [
+    {
+        "titulo": "Estrenar Timón",
+        "proyecto": "Timón",
+        "nota": "La cabina ya está montada. Marca lo que vayas probando.",
+        "estado": "pendiente",
+        "pasos": [
+            {"texto": "Abrir una terminal con el botón +", "hecho": False},
+            {"texto": "Probar el dictado con el micrófono", "hecho": False},
+            {"texto": "Preguntar algo a la IA local", "hecho": False},
+        ],
+    },
+]
+
+
+def _normalizar_tarea(datos: dict, base: dict | None = None) -> dict:
+    tarea = dict(base or {})
+    if "titulo" in datos:
+        tarea["titulo"] = str(datos["titulo"]).strip()[:200]
+    tarea.setdefault("titulo", "Sin título")
+    if "proyecto" in datos:
+        tarea["proyecto"] = str(datos["proyecto"] or "").strip()[:60]
+    tarea.setdefault("proyecto", "")
+    if "nota" in datos:
+        tarea["nota"] = str(datos["nota"] or "").strip()[:2000]
+    tarea.setdefault("nota", "")
+    if "estado" in datos and datos["estado"] in {"pendiente", "curso", "hecha"}:
+        if datos["estado"] == "hecha" and tarea.get("estado") != "hecha":
+            tarea["hecha_en"] = ahora()
+        if datos["estado"] != "hecha":
+            tarea["hecha_en"] = None
+        tarea["estado"] = datos["estado"]
+    tarea.setdefault("estado", "pendiente")
+    if "pasos" in datos:
+        pasos = []
+        for paso in datos.get("pasos") or []:
+            if isinstance(paso, str):
+                pasos.append({"texto": paso.strip()[:300], "hecho": False})
+            elif isinstance(paso, dict):
+                texto = str(paso.get("texto", "")).strip()[:300]
+                if texto:
+                    pasos.append({"texto": texto, "hecho": bool(paso.get("hecho"))})
+        tarea["pasos"] = pasos[:60]
+    tarea.setdefault("pasos", [])
+    tarea.setdefault("creada", ahora())
+    tarea["actualizada"] = ahora()
+    return tarea
+
+
+def _leer_tareas() -> None:
+    global _tareas
+    with _candado_tareas:
+        if ARCHIVO_TAREAS.exists():
+            try:
+                datos = json.loads(ARCHIVO_TAREAS.read_text("utf-8"))
+                _tareas = [t for t in datos.get("tareas", []) if isinstance(t, dict)]
+            except Exception as error:  # archivo corrupto: copia y empezar limpio
+                ARCHIVO_TAREAS.replace(ARCHIVO_TAREAS.with_suffix(".roto.json"))
+                log("tareas ilegibles:", error)
+                _tareas = []
+        if not _tareas:
+            _tareas = [_normalizar_tarea(t) | {"id": "ta" + uuid.uuid4().hex[:6]} for t in SEMILLA]
+            _guardar_tareas()
+
+
+def _guardar_tareas() -> None:
+    with _candado_tareas:
+        temporal = ARCHIVO_TAREAS.with_suffix(".tmp")
+        temporal.write_text(
+            json.dumps({"tareas": _tareas}, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(temporal, ARCHIVO_TAREAS)
+
+
+def tareas_lista() -> list[dict]:
+    with _candado_tareas:
+        return sorted(_tareas, key=lambda t: (t.get("estado") == "hecha",
+                                             -(t.get("actualizada") or 0)))
+
+
+# --------------------------------------------------------------------------
+# terminales por PTY
+# --------------------------------------------------------------------------
+
+
+class Terminal:
+    def __init__(self, titulo: str, cwd: str, argv: list[str], origen: str = "shell"):
+        self.id = "t" + uuid.uuid4().hex[:8]
+        self.titulo = titulo or "Terminal"
+        self.cwd = cwd
+        self.origen = origen
+        self.creada = ahora()
+        self.viva = True
+        self.terminada = False
+        self.codigo = None
+        self.cols, self.rows = 120, 32
+        self.historial: list[str] = []
+        self.historial_largo = 0
+        self.suscriptores: list[queue.Queue] = []
+        self.candado = threading.Lock()
+        self.decodificador = codecs.getincrementaldecoder("utf-8")("replace")
+
+        argv = [shutil.which(argv[0]) or argv[0]] + argv[1:]
+        env = os.environ.copy()
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env["TIMON"] = "1"
+        ruta_extra = str(Path.home() / ".opencode/bin")
+        if ruta_extra not in env.get("PATH", ""):
+            env["PATH"] = ruta_extra + ":" + env.get("PATH", "")
+
+        pid, fd = pty.fork()
+        if pid == 0:  # hijo
+            try:
+                os.chdir(cwd)
+                os.execvpe(argv[0], argv, env)
+            except Exception:
+                pass
+            os._exit(127)
+        self.pid, self.fd = pid, fd
+        self.redimensionar(self.cols, self.rows)
+        threading.Thread(target=self._leer, daemon=True).start()
+        log(f"terminal {self.id} ({origen}) en {cwd}: {' '.join(argv)}")
+
+    # -- E/S -------------------------------------------------------------
+    def _avisar(self, evento: dict) -> None:
+        with self.candado:
+            destinos = list(self.suscriptores)
+        for cola in destinos:
+            try:
+                cola.put_nowait(evento)
+            except queue.Full:
+                pass
+
+    def _leer(self) -> None:
+        while True:
+            try:
+                listo, _, _ = select.select([self.fd], [], [], 0.5)
+            except (OSError, ValueError):
+                break
+            if not listo:
+                if not self.viva:
+                    break
+                continue
+            try:
+                crudo = os.read(self.fd, 65536)
+            except OSError:
+                break
+            if not crudo:
+                break
+            texto = self.decodificador.decode(crudo)
+            if not texto:
+                continue
+            with self.candado:
+                self.historial.append(texto)
+                self.historial_largo += len(texto)
+                while self.historial_largo > MAX_HISTORIAL and self.historial:
+                    sobra = self.historial_largo - MAX_HISTORIAL
+                    primero = self.historial[0]
+                    if len(primero) <= sobra:
+                        self.historial.pop(0)
+                        self.historial_largo -= len(primero)
+                    else:
+                        self.historial[0] = primero[sobra:]
+                        self.historial_largo -= sobra
+                        break
+            self._avisar({"tipo": "salida", "d": texto})
+        self._terminar()
+
+    def _terminar(self) -> None:
+        if self.terminada:
+            return
+        self.terminada = True
+        self.viva = False
+        codigo = None
+        try:
+            pid, estado = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                codigo = os.waitstatus_to_exitcode(estado)
+        except (ChildProcessError, OSError):
+            pass
+        self.codigo = codigo
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        self._avisar({"tipo": "fin", "codigo": codigo})
+        log(f"terminal {self.id} terminada ({codigo})")
+
+    def escribir(self, datos: str) -> None:
+        if not self.viva:
+            raise OSError("terminal cerrada")
+        os.write(self.fd, datos.encode("utf-8"))
+
+    def redimensionar(self, cols: int, filas: int) -> None:
+        self.cols = max(20, min(500, int(cols)))
+        self.rows = max(5, min(200, int(filas)))
+        try:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", self.rows, self.cols, 0, 0))
+        except OSError:
+            pass
+
+    def matar(self) -> None:
+        if not self.viva:
+            return
+        try:
+            os.killpg(os.getpgid(self.pid), signal.SIGHUP)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                os.kill(self.pid, signal.SIGHUP)
+            except OSError:
+                pass
+        self.viva = False
+        try:
+            self._avisar({"tipo": "fin", "codigo": None})
+        except Exception:
+            pass
+
+    def suscribir(self) -> queue.Queue:
+        cola: queue.Queue = queue.Queue(maxsize=4000)
+        with self.candado:
+            self.suscriptores.append(cola)
+        return cola
+
+    def desuscribir(self, cola: queue.Queue) -> None:
+        with self.candado:
+            if cola in self.suscriptores:
+                self.suscriptores.remove(cola)
+
+    def instantanea(self) -> str:
+        with self.candado:
+            return "".join(self.historial)
+
+    def ficha(self) -> dict:
+        return {
+            "id": self.id,
+            "titulo": self.titulo,
+            "cwd": self.cwd,
+            "origen": self.origen,
+            "viva": self.viva,
+            "codigo": self.codigo,
+            "creada": self.creada,
+            "cols": self.cols,
+            "rows": self.rows,
+        }
+
+
+_terminiales: dict[str, Terminal] = {}
+_candado_terminiales = threading.Lock()
+
+
+def terminales_lista() -> list[dict]:
+    with _candado_terminiales:
+        return [t.ficha() for t in _terminiales.values()]
+
+
+def terminales_limpiar() -> None:
+    with _candado_terminiales:
+        ahora_ = ahora()
+        for tid, term in list(_terminiales.items()):
+            if not term.viva and ahora_ - term.creada > 600:
+                _terminiales.pop(tid, None)
+
+
+def terminal_crear(titulo: str, cwd: str, argv: list[str] | None, origen: str) -> Terminal:
+    terminales_limpiar()
+    with _candado_terminiales:
+        vivas = sum(1 for t in _terminiales.values() if t.viva)
+        if vivas >= MAX_TERMINALES:
+            raise ValueError("demasiadas terminales abiertas")
+        if len(_terminiales) > MAX_TERMINALES * 2:
+            for tid, t in list(_terminiales.items()):
+                if not t.viva:
+                    _terminiales.pop(tid, None)
+    cwd = os.path.expanduser(cwd or str(Path.home()))
+    if not os.path.isdir(cwd):
+        cwd = str(Path.home())
+    if not argv:
+        shell = os.environ.get("SHELL") or "/bin/bash"
+        argv = [shell]
+    term = Terminal(titulo or "Terminal", cwd, argv, origen)
+    with _candado_terminiales:
+        _terminiales[term.id] = term
+    return term
+
+
+# --------------------------------------------------------------------------
+# OpenCode y Ollama
+# --------------------------------------------------------------------------
+
+
+def opencode_clave() -> str | None:
+    try:
+        return json.loads(OPENCODE_CONFIG.read_text("utf-8")).get("password")
+    except Exception:
+        return None
+
+
+def http_json(url: str, datos: dict | None = None, cabeceras: dict | None = None,
+              tiempo: float = 8.0) -> dict:
+    import urllib.error
+    import urllib.request
+
+    cuerpo = None
+    cab = {"Content-Type": "application/json"}
+    cab.update(cabeceras or {})
+    if datos is not None:
+        cuerpo = json.dumps(datos).encode("utf-8")
+    peticion = urllib.request.Request(url, data=cuerpo, headers=cab,
+                                      method="POST" if cuerpo else "GET")
+    with urllib.request.urlopen(peticion, timeout=tiempo) as respuesta:
+        return json.loads(respuesta.read().decode("utf-8"))
+
+
+def opencode_sesiones() -> dict:
+    clave = opencode_clave()
+    if not clave:
+        return {"ok": False, "error": "No encuentro la clave del servidor de OpenCode."}
+    import base64 as _b64
+
+    token = _b64.b64encode(f"opencode:{clave}".encode()).decode()
+    try:
+        datos = http_json(f"{OPENCODE}/api/session",
+                          cabeceras={"Authorization": f"Basic {token}"}, tiempo=6)
+    except Exception as error:
+        return {"ok": False, "error": f"OpenCode no responde ({error})."}
+    lista = datos.get("data") if isinstance(datos, dict) else datos
+    sesiones = []
+    for s in lista or []:
+        if not isinstance(s, dict):
+            continue
+        tiempo = s.get("time") or {}
+        sesiones.append({
+            "id": s.get("id"),
+            "titulo": s.get("title") or "Sesión sin título",
+            "carpeta": (s.get("location") or {}).get("directory") or "",
+            "actualizada": (tiempo.get("updated") or 0) / 1000,
+            "creada": (tiempo.get("created") or 0) / 1000,
+            "ocupada": bool(tiempo.get("busy")) and (not tiempo.get("idle") or tiempo["busy"] > tiempo["idle"]),
+            "agente": s.get("agent") or "",
+            "modelo": (s.get("model") or {}).get("id") or "",
+        })
+    sesiones.sort(key=lambda x: x["actualizada"], reverse=True)
+    return {"ok": True, "sesiones": sesiones[:80]}
+
+
+def ollama_modelos() -> dict:
+    try:
+        datos = http_json(f"{OLLAMA}/api/tags", tiempo=4)
+    except Exception as error:
+        return {"ok": False, "error": f"Ollama no responde ({error}).", "modelos": []}
+    modelos = []
+    for m in datos.get("models") or []:
+        modelos.append({
+            "nombre": m.get("name"),
+            "tamano": m.get("size") or 0,
+            "familia": (m.get("details") or {}).get("family") or "",
+            "parametros": (m.get("details") or {}).get("parameter_size") or "",
+            "capacidades": m.get("capabilities") or [],
+        })
+    return {"ok": True, "modelos": modelos}
+
+
+# --------------------------------------------------------------------------
+# servidor HTTP
+# --------------------------------------------------------------------------
+
+DUENO = os.environ.get("TIMON_DUENO", "").strip()
+
+SISTEMA_IA = (
+    "Eres la IA local de Timón, una cabina de trabajo"
+    + (f" en el escritorio de {DUENO}" if DUENO else "") + ". "
+    "Respondes en español, breve y concreto, sin relleno ni disculpas. "
+    "Cuando te pidan un plan, devuelve solo una lista de pasos, una por línea, "
+    "empezando con '- ' y sin numeración ni texto extra."
+)
+
+
+class Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Timon/1.0"
+
+    # -- salidas ---------------------------------------------------------
+    def _cabeceras(self, estado: int, tipo: str, largo: int | None = None,
+                   extra: dict | None = None) -> None:
+        self.send_response(estado)
+        self.send_header("Content-Type", tipo)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        if largo is not None:
+            self.send_header("Content-Length", str(largo))
+        for clave, valor in (extra or {}).items():
+            self.send_header(clave, valor)
+        self.end_headers()
+
+    def responder_json(self, datos, estado: int = 200) -> None:
+        cuerpo = json_seguro(datos)
+        self._cabeceras(estado, "application/json; charset=utf-8", len(cuerpo),
+                        {"Cache-Control": "no-store"})
+        self.wfile.write(cuerpo)
+
+    def responder_error(self, mensaje: str, estado: int = 400) -> None:
+        self.responder_json({"ok": False, "error": mensaje}, estado)
+
+    def _sse_inicio(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+    def _sse(self, datos: dict) -> bool:
+        try:
+            self.wfile.write(b"data: " + json_seguro(datos) + b"\n\n")
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return False
+
+    # -- GET -------------------------------------------------------------
+    def do_GET(self) -> None:
+        ruta = urlsplit(self.path).path
+        try:
+            if ruta.startswith("/api/"):
+                self._get_api(ruta)
+                return
+            if ruta.startswith("/ver/"):
+                self._ver_compartida(ruta[5:])
+                return
+            self._estatico(ruta)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as error:
+            log("GET", ruta, "→", error)
+            try:
+                self.responder_error(f"Fallo interno: {error}", 500)
+            except Exception:
+                pass
+
+    def _get_api(self, ruta: str) -> None:
+        if ruta == "/api/estado":
+            self.responder_json({
+                "ok": True,
+                "version": "1.0",
+                "puerto": PUERTO,
+                "python": sys.version.split()[0],
+                "ollama": ollama_modelos(),
+                "opencode": {"ok": bool(opencode_clave())},
+                "voz": {"local": WHISPER.exists(), "modelo": WHISPER_MODELO},
+                "casa": str(Path.home()),
+            })
+            return
+
+        if ruta == "/api/tareas":
+            self.responder_json({"ok": True, "tareas": tareas_lista()})
+            return
+
+        if ruta == "/api/terminales":
+            self.responder_json({"ok": True, "terminales": terminales_lista()})
+            return
+
+        if ruta == "/api/ia/modelos":
+            self.responder_json(ollama_modelos())
+            return
+
+        if ruta == "/api/opencode/sesiones":
+            self.responder_json(opencode_sesiones())
+            return
+
+        if ruta == "/api/voz/estado":
+            self.responder_json({"ok": True, "local": WHISPER.exists(),
+                                 "modelo": WHISPER_MODELO})
+            return
+
+        m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)/flujo", ruta)
+        if m:
+            self._flujo_terminal(m.group(1))
+            return
+
+        self.responder_error("Ruta no encontrada", 404)
+
+    def _flujo_terminal(self, tid: str) -> None:
+        with _candado_terminiales:
+            term = _terminiales.get(tid)
+        if not term:
+            self.responder_error("Esa terminal no existe", 404)
+            return
+        cola = term.suscribir()
+        self._sse_inicio()
+        try:
+            if not self._sse({"tipo": "listo", "id": tid,
+                              "historial": term.instantanea(),
+                              "viva": term.viva, "codigo": term.codigo}):
+                return
+            while True:
+                try:
+                    evento = cola.get(timeout=15)
+                except queue.Empty:
+                    if not self._sse({"tipo": "latido"}):
+                        return
+                    continue
+                if not self._sse(evento):
+                    return
+                if evento.get("tipo") == "fin":
+                    return
+        finally:
+            term.desuscribir(cola)
+
+    # -- POST / PATCH / DELETE ------------------------------------------
+    def do_POST(self) -> None:
+        ruta = urlsplit(self.path).path
+        try:
+            if ruta == "/api/voz":
+                self._transcribir()
+                return
+            if ruta == "/api/ia/chat":
+                self._ia_chat()
+                return
+            datos = leer_json_cuerpo(self)
+            self._post_api(ruta, datos)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except ValueError as error:
+            self.responder_error(str(error), 400)
+        except Exception as error:
+            log("POST", ruta, "→", error)
+            try:
+                self.responder_error(f"Fallo interno: {error}", 500)
+            except Exception:
+                pass
+
+    def _post_api(self, ruta: str, datos: dict) -> None:
+        if ruta == "/api/tareas":
+            titulo = str(datos.get("titulo", "")).strip()
+            if not titulo:
+                raise ValueError("La tarea necesita un título.")
+            with _candado_tareas:
+                tarea = _normalizar_tarea({
+                    "titulo": titulo,
+                    "proyecto": datos.get("proyecto", ""),
+                    "nota": datos.get("nota", ""),
+                    "pasos": datos.get("pasos", []),
+                })
+                tarea["id"] = "ta" + uuid.uuid4().hex[:6]
+                _tareas.insert(0, tarea)
+                _guardar_tareas()
+            self.responder_json({"ok": True, "tarea": tarea})
+            return
+
+        m = re.fullmatch(r"/api/tareas/([A-Za-z0-9]+)", ruta)
+        if m and self.command == "POST":
+            # edición por POST para simplificar clientes
+            self._editar_tarea(m.group(1), datos)
+            return
+
+        if ruta == "/api/terminales":
+            titulo = str(datos.get("titulo", "")).strip()
+            cwd = str(datos.get("cwd", "") or Path.home())
+            argv = datos.get("argv") or None
+            if argv is not None and (not isinstance(argv, list) or not argv):
+                raise ValueError("argv debe ser una lista de textos.")
+            if argv:
+                argv = [str(a) for a in argv]
+            origen = str(datos.get("origen", "shell"))
+            term = terminal_crear(titulo, cwd, argv, origen)
+            self.responder_json({"ok": True, "terminal": term.ficha()})
+            return
+
+        m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)/entrada", ruta)
+        if m:
+            with _candado_terminiales:
+                term = _terminiales.get(m.group(1))
+            if not term:
+                self.responder_error("Esa terminal no existe", 404)
+                return
+            datos_entrada = datos.get("datos", "")
+            if isinstance(datos_entrada, list):
+                datos_entrada = "".join(str(x) for x in datos_entrada)
+            term.escribir(str(datos_entrada))
+            self.responder_json({"ok": True})
+            return
+
+        m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)/tamano", ruta)
+        if m:
+            with _candado_terminiales:
+                term = _terminiales.get(m.group(1))
+            if not term:
+                self.responder_error("Esa terminal no existe", 404)
+                return
+            term.redimensionar(int(datos.get("cols", 80)), int(datos.get("filas", 24)))
+            self.responder_json({"ok": True})
+            return
+
+        m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)/titulo", ruta)
+        if m:
+            with _candado_terminiales:
+                term = _terminiales.get(m.group(1))
+            if not term:
+                self.responder_error("Esa terminal no existe", 404)
+                return
+            term.titulo = str(datos.get("titulo", term.titulo))[:80]
+            self.responder_json({"ok": True, "terminal": term.ficha()})
+            return
+
+        if ruta == "/api/opencode/abrir":
+            sesion = str(datos.get("id", "")).strip()
+            carpeta = str(datos.get("carpeta") or Path.home())
+            if not sesion:
+                raise ValueError("Falta la sesión.")
+            argv = [str(OPENCODE_BIN), "--session", sesion]
+            if not OPENCODE_BIN.exists():
+                argv = ["opencode", "--session", sesion]
+            term = terminal_crear(str(datos.get("titulo") or "OpenCode"), carpeta, argv, "opencode")
+            self.responder_json({"ok": True, "terminal": term.ficha()})
+            return
+
+        self.responder_error("Ruta no encontrada", 404)
+
+    def _editar_tarea(self, tid: str, datos: dict) -> None:
+        with _candado_tareas:
+            for i, tarea in enumerate(_tareas):
+                if tarea.get("id") == tid:
+                    _tareas[i] = _normalizar_tarea(datos, tarea)
+                    _tareas[i]["id"] = tid
+                    _guardar_tareas()
+                    self.responder_json({"ok": True, "tarea": _tareas[i]})
+                    return
+        self.responder_error("Tarea no encontrada", 404)
+
+    def do_PATCH(self) -> None:
+        ruta = urlsplit(self.path).path
+        try:
+            datos = leer_json_cuerpo(self)
+            m = re.fullmatch(r"/api/tareas/([A-Za-z0-9]+)", ruta)
+            if m:
+                self._editar_tarea(m.group(1), datos)
+                return
+            self.responder_error("Ruta no encontrada", 404)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as error:
+            log("PATCH", ruta, "→", error)
+            try:
+                self.responder_error(f"Fallo interno: {error}", 500)
+            except Exception:
+                pass
+
+    def do_DELETE(self) -> None:
+        ruta = urlsplit(self.path).path
+        try:
+            m = re.fullmatch(r"/api/tareas/([A-Za-z0-9]+)", ruta)
+            if m:
+                with _candado_tareas:
+                    antes = len(_tareas)
+                    _tareas[:] = [t for t in _tareas if t.get("id") != m.group(1)]
+                    if len(_tareas) == antes:
+                        self.responder_error("Tarea no encontrada", 404)
+                        return
+                    _guardar_tareas()
+                self.responder_json({"ok": True})
+                return
+            m = re.fullmatch(r"/api/terminales/([A-Za-z0-9]+)", ruta)
+            if m:
+                with _candado_terminiales:
+                    term = _terminiales.pop(m.group(1), None)
+                if not term:
+                    self.responder_error("Terminal no encontrada", 404)
+                    return
+                term.matar()
+                self.responder_json({"ok": True})
+                return
+            self.responder_error("Ruta no encontrada", 404)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    # -- IA local --------------------------------------------------------
+    def _ia_chat(self) -> None:
+        datos = leer_json_cuerpo(self)
+        mensaje = str(datos.get("mensaje", "")).strip()
+        if not mensaje:
+            raise ValueError("Escribe algo primero.")
+        modelo = str(datos.get("modelo") or "qwen2.5:3b-instruct")
+        historial = datos.get("historial") or []
+        mensajes = [{"role": "system", "content": SISTEMA_IA}]
+        for turno in historial[-12:]:
+            rol = "assistant" if turno.get("rol") == "ia" else "user"
+            texto = str(turno.get("texto", ""))[:6000]
+            if texto:
+                mensajes.append({"role": rol, "content": texto})
+        mensajes.append({"role": "user", "content": mensaje})
+
+        import urllib.request
+
+        peticion = urllib.request.Request(
+            f"{OLLAMA}/api/chat",
+            data=json.dumps({"model": modelo, "messages": mensajes, "stream": True,
+                             "options": {"temperature": 0.4}}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        self._sse_inicio()
+        try:
+            with urllib.request.urlopen(peticion, timeout=180) as respuesta:
+                for linea in respuesta:
+                    linea = linea.strip()
+                    if not linea:
+                        continue
+                    try:
+                        trozo = json.loads(linea.decode("utf-8"))
+                    except Exception:
+                        continue
+                    texto = ((trozo.get("message") or {}).get("content") or "")
+                    if texto and not self._sse({"tipo": "trozo", "d": texto}):
+                        return
+                    if trozo.get("done"):
+                        break
+            self._sse({"tipo": "fin"})
+        except Exception as error:
+            self._sse({"tipo": "error", "mensaje": f"La IA local no respondió: {error}"})
+
+    # -- dictado local ---------------------------------------------------
+    def _transcribir(self) -> None:
+        if not WHISPER.exists():
+            self.responder_error(
+                "El dictado local necesita whisper-ctranslate2 en ~/.local/bin.", 503)
+            return
+        try:
+            largo = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            largo = 0
+        if largo <= 0 or largo > 80 * 1024 * 1024:
+            self.responder_error("Audio vacío o demasiado grande.", 400)
+            return
+        with tempfile.TemporaryDirectory(dir=DATOS, prefix="voz-") as carpeta:
+            audio = Path(carpeta) / "dictado.webm"
+            restante = largo
+            with audio.open("wb") as salida:
+                while restante > 0:
+                    bloque = self.rfile.read(min(1024 * 1024, restante))
+                    if not bloque:
+                        break
+                    salida.write(bloque)
+                    restante -= len(bloque)
+            orden = [
+                str(WHISPER), str(audio),
+                "--model", WHISPER_MODELO,
+                "--language", "es",
+                "--task", "transcribe",
+                "--output_format", "txt",
+                "--output_dir", carpeta,
+                "--vad_filter", "True",
+                "--compute_type", "int8",
+                "--threads", str(max(2, min(8, os.cpu_count() or 4))),
+                "--initial_prompt",
+                "Kathenix, OpenCode, Timón, Laravel, WhatsApp, Venezuela.",
+            ]
+            try:
+                proceso = subprocess.run(orden, capture_output=True, text=True, timeout=240)
+            except subprocess.TimeoutExpired:
+                self.responder_error("La transcripción tardó demasiado.", 504)
+                return
+            texto = ""
+            salida_txt = Path(carpeta) / "dictado.txt"
+            if salida_txt.exists():
+                texto = salida_txt.read_text("utf-8", errors="replace").strip()
+            if proceso.returncode != 0 and not texto:
+                self.responder_error(
+                    "No pude transcribir el audio. "
+                    + (proceso.stderr or "")[-300:], 500)
+                return
+            self.responder_json({"ok": True, "texto": texto,
+                                 "modelo": WHISPER_MODELO})
+
+    # -- estáticos -------------------------------------------------------
+    def _estatico(self, ruta: str) -> None:
+        if ruta in ("/", ""):
+            ruta = "/index.html"
+        relativa = unquote(ruta).lstrip("/")
+        destino = (PUBLICO / relativa).resolve()
+        try:
+            dentro = destino.is_relative_to(PUBLICO.resolve())
+        except AttributeError:
+            dentro = str(destino).startswith(str(PUBLICO.resolve()) + os.sep)
+        if not dentro or not destino.is_file():
+            self.responder_error("No encontrado", 404)
+            return
+        cuerpo = destino.read_bytes()
+        tipo = TIPOS.get(destino.suffix.lower(), "application/octet-stream")
+        cache = "no-cache" if destino.suffix in {".html", ".js", ".css"} else "public, max-age=86400"
+        self._cabeceras(200, tipo, len(cuerpo), {
+            "Cache-Control": cache,
+            "Content-Security-Policy": (
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; connect-src 'self'; font-src 'self'; "
+                "frame-ancestors 'self'"),
+        })
+        self.wfile.write(cuerpo)
+
+    def _ver_compartida(self, tid: str) -> None:
+        with _candado_terminiales:
+            term = _terminiales.get(tid)
+        if not term:
+            self.responder_error("Esa terminal no existe o ya se cerró.", 404)
+            return
+        html = (PUBLICO / "compartir.html").read_bytes()
+        self._cabeceras(200, "text/html; charset=utf-8", len(html),
+                        {"Cache-Control": "no-store"})
+        self.wfile.write(html)
+
+    def log_message(self, formato: str, *args) -> None:  # silencio selectivo
+        if args and str(args[0]).startswith("GET /api"):
+            return
+        log("http", formato % args)
+
+
+def main() -> None:
+    import argparse
+
+    global PUERTO, HOST
+    parser = argparse.ArgumentParser(description="Timón · cabina de trabajo")
+    parser.add_argument("--puerto", type=int, default=PUERTO)
+    parser.add_argument("--host", default=HOST, help="127.0.0.1 o 0.0.0.0")
+    args = parser.parse_args()
+    PUERTO, HOST = args.puerto, args.host
+
+    _leer_tareas()
+    servidor = ThreadingHTTPServer((HOST, PUERTO), Manejador)
+    servidor.daemon_threads = True
+    log(f"Timón en http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PUERTO}")
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        with _candado_terminiales:
+            for term in _terminiales.values():
+                term.matar()
+        servidor.server_close()
+
+
+if __name__ == "__main__":
+    main()
