@@ -61,11 +61,16 @@ Los cambios se aplican al momento y se guardan en `data/config.json`.
 - Los pasos se marcan desde la propia tarjeta; el progreso se actualiza solo.
 - Todo se guarda en `data/tareas.json`.
 
-Abajo a la izquierda hay un **aviso de la sesión activa** («SESIÓN HH:MM · n
-procesos») con las tareas abiertas, el siguiente paso de cada proceso y un botón
-▶ para continuar. Las terminadas desaparecen a los 30 segundos; las pendientes
-siguen hasta cerrarse. Si la IA termina con una pregunta, aparece ahí con botones
-para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
+Abajo, **en la barra lateral y debajo de OpenCode**, está la lista **TERMINADAS**:
+las tareas ya cerradas (las 4 últimas) con ✓ y cuánto hace que se cerraron. Cada
+fila abre la pantalla de Tareas; **Ver tareas** hace lo mismo y ↻ vuelve a leer
+`data/tareas.json` (por si otra ventana o la versión web las cambia). Se refresca
+sola al marcar una tarea. Aparece cuando la ventana tiene al menos 900 px de ancho;
+si estrechas o escondes la barra, se oculta.
+
+El **aviso flotante** de abajo a la izquierda ya no lista procesos: solo aparece
+cuando la IA termina con una pregunta, con botones para responder en el momento
+(**Abrir** lleva a la pantalla correspondiente), y para los recordatorios.
 
 - **Mover**: arrastra desde el asa ⋮⋮; la posición queda guardada.
 - **Quitar**: la X. Para recuperarlo, la campana de la cabecera.
@@ -90,12 +95,14 @@ para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 - **Abrir** crea una pestaña con `opencode --session` en la carpeta de la sesión.
 - El modelo local aparece como `ollama/huihui_ai/deepseek-r1-abliterated:14b`;
   **Continuar → OpenCode** de un proceso lo usa.
-- Las **tareas y procesos de OpenCode** aparecen en la barra lateral, debajo de
-  OpenCode, y en esta vista como tareas con estado **EN CURSO** / **TERMINADA**.
-  Las terminadas llevan ✓; las activas, punto de latón. Cada una abre su sesión.
+- La vista lista las **sesiones de OpenCode** con su estado (**EN CURSO** /
+  **TERMINADA**), la carpeta, el modelo y las tareas que tengan; **Abrir** las
+  abre en una pestaña.
+- La **barra lateral** (debajo de OpenCode) muestra las **tareas terminadas de
+  Timón**, no las sesiones: es donde vive tu trabajo, no el del CLI.
 - En el CLI de OpenCode la barra lateral está oculta y las pestañas de sesión
-  desactivadas (`cli.json` → `tabs.mode: off`), así que la lista se ve solo en
-  Timón. Para volver atrás, `tabs.mode: auto`.
+  desactivadas (`cli.json` → `tabs.mode: off`), así que esa lista no se duplica
+  dentro del CLI. Para volver atrás, `tabs.mode: auto`.
 - **Nueva sesión** abre `opencode` en tu carpeta personal.
 
 ## 8. Dictado

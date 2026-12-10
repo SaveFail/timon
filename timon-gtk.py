@@ -577,30 +577,30 @@ class Ventana(Gtk.ApplicationWindow):
         self._nav("ia", "IA local", "applications-science-symbolic")
         self._nav("opencode", "OpenCode", "system-run-symbolic")
 
-        self.rail_opencode = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        con_estilo(self.rail_opencode, "rail-opencode")
-        self.rail_opencode.set_margin_start(22)
-        self.rail_opencode.set_margin_end(10)
-        self.rail_opencode.set_margin_top(4)
-        cabecera_oc = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        titulo_oc = etiqueta("TAREAS OPENCODE", "rail-sub")
-        cabecera_oc.pack_start(titulo_oc, True, True, 0)
-        refrescar_oc = Gtk.Button(label="↻")
-        con_estilo(refrescar_oc, "rail-sub-refresh")
-        refrescar_oc.set_tooltip_text("Recargar tareas de OpenCode")
-        refrescar_oc.connect("clicked", lambda *_: self.cargar_sesiones())
-        cabecera_oc.pack_end(refrescar_oc, False, False, 0)
-        self.rail_opencode.pack_start(cabecera_oc, False, False, 0)
-        self.rail_opencode_lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        self.rail_opencode.pack_start(self.rail_opencode_lista, False, False, 0)
-        ver_todas = Gtk.Button(label="Ver todas")
+        self.rail_tareas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        con_estilo(self.rail_tareas, "rail-opencode")
+        self.rail_tareas.set_margin_start(22)
+        self.rail_tareas.set_margin_end(10)
+        self.rail_tareas.set_margin_top(4)
+        cabecera_t = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.rail_tareas_titulo = etiqueta("TERMINADAS", "rail-sub")
+        cabecera_t.pack_start(self.rail_tareas_titulo, True, True, 0)
+        refrescar_t = Gtk.Button(label="↻")
+        con_estilo(refrescar_t, "rail-sub-refresh")
+        refrescar_t.set_tooltip_text("Recargar tareas terminadas")
+        refrescar_t.connect("clicked", lambda *_: self._releer_tareas())
+        cabecera_t.pack_end(refrescar_t, False, False, 0)
+        self.rail_tareas.pack_start(cabecera_t, False, False, 0)
+        self.rail_tareas_lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.rail_tareas.pack_start(self.rail_tareas_lista, False, False, 0)
+        ver_todas = Gtk.Button(label="Ver tareas")
         con_estilo(ver_todas, "rail-ver")
-        ver_todas.connect("clicked", lambda *_: self.ir("opencode"))
-        self.rail_opencode.pack_start(ver_todas, False, False, 0)
-        self.rail_opencode.set_no_show_all(True)
-        self.rail_opencode.hide()
-        self.rail.pack_start(self.rail_opencode, False, False, 0)
-        self._rail_tareas = False
+        ver_todas.connect("clicked", lambda *_: self.ir("tareas"))
+        self.rail_tareas.pack_start(ver_todas, False, False, 0)
+        self.rail_tareas.set_no_show_all(True)
+        self.rail_tareas.hide()
+        self.rail.pack_start(self.rail_tareas, False, False, 0)
+        self._hay_terminadas = False
 
         relleno = Gtk.Box()
         self.rail.pack_start(relleno, True, True, 0)
@@ -1232,6 +1232,7 @@ class Ventana(Gtk.ApplicationWindow):
             f"<span size='x-large' weight='bold' foreground='{self.cfg['acento']}'>{len(hechas)}</span>"
             f"<span foreground='{self.cfg['tenue']}'>&#160;cerrada{'s' if len(hechas) != 1 else ''}</span>")
         self.barra_total.set_fraction(pct)
+        self._pintar_rail_tareas()
         self._refrescar_notificacion()
 
     def _fila_tarea(self, tarea: dict) -> Gtk.Widget:
@@ -1497,112 +1498,40 @@ class Ventana(Gtk.ApplicationWindow):
             return True
         for hijo in self.notif_cuerpo.get_children():
             hijo.destroy()
-        abiertas = [t for t in self.tareas if t.get("estado") != "hecha"]
-        abiertas.sort(key=lambda t: (t.get("estado") != "curso", -(t.get("actualizada") or 0)))
-        ahora = time.time()
-        hechas = [t for t in self.tareas if t.get("estado") == "hecha"
-                  and ahora - (t.get("hecha_en") or t.get("actualizada") or 0) <= 30]
         decisiones = cargar_decisiones()
-        if not abiertas and not hechas and not decisiones:
+        if not decisiones:
             self.notif.hide()
             return True
         self.notif.show()
         cfg = self.cfg
-        hora = time.strftime("%H:%M", time.localtime(self.sesion_inicio))
         self.notif_titulo.set_markup(
-            f"<span foreground='{cfg['acento']}'>SESIÓN {hora}</span>"
-            f"<span foreground='{cfg['tenue']}'>  ·  {len(abiertas)} proceso"
-            f"{'s' if len(abiertas) != 1 else ''}</span>")
+            f"<span foreground='{cfg['acento']}'>TIMÓN</span>"
+            f"<span foreground='{cfg['tenue']}'>  ·  {len(decisiones)} pregunta"
+            f"{'s' if len(decisiones) != 1 else ''} de la IA</span>")
 
-        if decisiones:
-            decision = decisiones[0]
-            caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-            con_estilo(caja, "decision")
-            pregunta = Gtk.Label(label=decision.get("pregunta", "¿Qué hago?"))
-            pregunta.set_xalign(0)
-            pregunta.set_line_wrap(True)
-            pregunta.set_max_width_chars(34)
-            con_estilo(pregunta, "decision-pregunta")
-            caja.pack_start(pregunta, False, False, 0)
-            opciones = decision.get("opciones") or []
-            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            for opcion in opciones[:3]:
-                boton = Gtk.Button(label=str(opcion))
-                con_estilo(boton, "notif-opcion")
-                boton.connect("clicked", lambda _b, d=decision, o=str(opcion):
-                              self.responder_decision(d, o))
-                fila.pack_start(boton, False, False, 0)
-            abrir = Gtk.Button(label="Abrir")
-            con_estilo(abrir, "notif-opcion")
-            abrir.connect("clicked", lambda _b, d=decision: self.abrir_decision(d))
-            fila.pack_end(abrir, False, False, 0)
-            caja.pack_start(fila, False, False, 0)
-            self.notif_cuerpo.pack_start(caja, False, False, 0)
-
-        for tarea in abiertas[:3]:
-            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            contenido = Gtk.Button()
-            contenido.set_relief(Gtk.ReliefStyle.NONE)
-            con_estilo(contenido, "notif-fila")
-            cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-            primera = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            punto = Gtk.Label()
-            color = cfg["acento"] if tarea.get("estado") == "curso" else cfg["tenue"]
-            punto.set_markup(f"<span foreground='{color}' size='small'>●</span>")
-            primera.pack_start(punto, False, False, 0)
-            texto = Gtk.Label(label=tarea.get("titulo", ""))
-            texto.set_xalign(0)
-            texto.set_ellipsize(Pango.EllipsizeMode.END)
-            texto.set_max_width_chars(26)
-            primera.pack_start(texto, True, True, 0)
-            pasos = tarea.get("pasos") or []
-            if pasos:
-                hechos = sum(1 for p in pasos if p.get("hecho"))
-                contador = Gtk.Label()
-                contador.set_markup(f"<span foreground='{cfg['tenue']}' size='small'>{hechos}/{len(pasos)}</span>")
-                primera.pack_end(contador, False, False, 0)
-            cuerpo.pack_start(primera, False, False, 0)
-            siguiente = self._siguiente_paso(tarea)
-            if pasos:
-                recomendacion = f"Siguiente · {siguiente}" if siguiente else "Proceso listo para cerrar"
-            else:
-                recomendacion = "Sin pasos · Continuar abre el chat"
-            etiqueta_rec = Gtk.Label(label=recomendacion)
-            etiqueta_rec.set_xalign(0)
-            etiqueta_rec.set_ellipsize(Pango.EllipsizeMode.END)
-            etiqueta_rec.set_max_width_chars(30)
-            con_estilo(etiqueta_rec, "notif-siguiente")
-            cuerpo.pack_start(etiqueta_rec, False, False, 0)
-            contenido.add(cuerpo)
-            contenido.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
-            fila.pack_start(contenido, True, True, 0)
-            avanzar = Gtk.Button(label="▶")
-            avanzar.set_tooltip_text("Continuar este proceso")
-            con_estilo(avanzar, "notif-opcion", "notif-avanzar")
-            avanzar.connect("clicked", lambda _b, t=tarea: GLib.idle_add(self.continuar_tarea, t))
-            fila.pack_end(avanzar, False, False, 0)
-            self.notif_cuerpo.pack_start(fila, False, False, 0)
-
-        if len(abiertas) > 3:
-            mas = Gtk.Button(label=f"Ver los {len(abiertas)} procesos")
-            con_estilo(mas, "notif-opcion")
-            mas.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
-            self.notif_cuerpo.pack_start(mas, False, False, 0)
-
-        for tarea in hechas[:2]:
-            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            con_estilo(fila, "notif-hecha")
-            tick = Gtk.Label()
-            tick.set_markup("<span foreground='#9dc08b' size='small'>✓</span>")
-            fila.pack_start(tick, False, False, 0)
-            texto = Gtk.Label()
-            texto.set_markup(f"<span strikethrough='true' foreground='{cfg['tenue']}'>"
-                             f"{escapar(tarea.get('titulo', ''))}</span>")
-            texto.set_xalign(0)
-            texto.set_ellipsize(Pango.EllipsizeMode.END)
-            texto.set_max_width_chars(28)
-            fila.pack_start(texto, True, True, 0)
-            self.notif_cuerpo.pack_start(fila, False, False, 0)
+        decision = decisiones[0]
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        con_estilo(caja, "decision")
+        pregunta = Gtk.Label(label=decision.get("pregunta", "¿Qué hago?"))
+        pregunta.set_xalign(0)
+        pregunta.set_line_wrap(True)
+        pregunta.set_max_width_chars(34)
+        con_estilo(pregunta, "decision-pregunta")
+        caja.pack_start(pregunta, False, False, 0)
+        opciones = decision.get("opciones") or []
+        fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        for opcion in opciones[:3]:
+            boton = Gtk.Button(label=str(opcion))
+            con_estilo(boton, "notif-opcion")
+            boton.connect("clicked", lambda _b, d=decision, o=str(opcion):
+                          self.responder_decision(d, o))
+            fila.pack_start(boton, False, False, 0)
+        abrir = Gtk.Button(label="Abrir")
+        con_estilo(abrir, "notif-opcion")
+        abrir.connect("clicked", lambda _b, d=decision: self.abrir_decision(d))
+        fila.pack_end(abrir, False, False, 0)
+        caja.pack_start(fila, False, False, 0)
+        self.notif_cuerpo.pack_start(caja, False, False, 0)
 
         self.notif.show_all()
         return True
@@ -2264,7 +2193,8 @@ class Ventana(Gtk.ApplicationWindow):
         return caja
 
     def _refrescar_sesiones(self):
-        self.cargar_sesiones()
+        if getattr(self, "vista", "") == "opencode":
+            self.cargar_sesiones()
         return True
 
     def cargar_sesiones(self):
@@ -2279,53 +2209,71 @@ class Ventana(Gtk.ApplicationWindow):
         threading.Thread(target=trabajo, daemon=True).start()
 
     def _ajustar_rail_tareas(self):
-        if not hasattr(self, "rail_opencode"):
+        if not hasattr(self, "rail_tareas"):
             return
-        visible = (self._rail_tareas and self.get_allocated_width() >= 1180
+        visible = (self._hay_terminadas and self.get_allocated_width() >= 900
                    and self.rail.get_visible())
         if visible:
-            self.rail_opencode.show_all()
+            self.rail_tareas.show()
+            for hijo in self.rail_tareas.get_children():
+                hijo.show_all()
         else:
-            self.rail_opencode.hide()
+            self.rail_tareas.hide()
 
-    def _pintar_rail_tareas(self, sesiones, todos):
-        for hijo in self.rail_opencode_lista.get_children():
+    def _releer_tareas(self, pintar_vista: bool = False):
+        try:
+            disco = leer_tareas()
+        except Exception:
+            disco = None
+        if disco is not None:
+            self.tareas = disco
+        if pintar_vista and getattr(self, "vista", "") == "tareas":
+            self.recargar_tareas()
+        else:
+            self._pintar_rail_tareas()
+
+    def _pintar_rail_tareas(self):
+        if not hasattr(self, "rail_tareas_lista"):
+            return
+        for hijo in self.rail_tareas_lista.get_children():
             hijo.destroy()
-        self._rail_tareas = bool(sesiones)
-        if not sesiones:
+        hechas = [t for t in self.tareas if t.get("estado") == "hecha"]
+        hechas.sort(key=lambda t: -((t.get("hecha_en") or t.get("actualizada") or 0)))
+        self._hay_terminadas = bool(hechas)
+        self.rail_tareas_titulo.set_markup(
+            "<span foreground='#a08a73' size='small'>TERMINADAS</span>"
+            + (f"<span foreground='#a08a73' size='small'> · {len(hechas)}</span>" if hechas else ""))
+        if not hechas:
             self._ajustar_rail_tareas()
             return
-        ordenadas = sorted(sesiones, key=lambda s: (not s.get("ocupada"), -(s.get("actualizada") or 0)))
-        for sesion in ordenadas[:4]:
+        for tarea in hechas[:4]:
             fila = Gtk.Button()
             fila.set_relief(Gtk.ReliefStyle.NONE)
             con_estilo(fila, "rail-tarea")
             caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
             punto = Gtk.Label()
-            color = self.cfg["acento"] if sesion.get("ocupada") else "#9dc08b"
-            punto.set_markup(f"<span foreground='{color}' size='small'>"
-                             f"{'●' if sesion.get('ocupada') else '✓'}</span>")
+            punto.set_markup("<span foreground='#9dc08b' size='small'>✓</span>")
             caja.pack_start(punto, False, False, 0)
-            texto = Gtk.Label(label=sesion["titulo"])
+            texto = Gtk.Label(label=tarea.get("titulo", ""))
             texto.set_xalign(0)
             texto.set_ellipsize(Pango.EllipsizeMode.END)
-            texto.set_max_width_chars(18)
+            texto.set_max_width_chars(16)
             caja.pack_start(texto, True, True, 0)
-            lista_todos = (todos or {}).get(sesion["id"], [])
-            if lista_todos:
-                hechos = sum(1 for t in lista_todos if t["estado"] == "completed")
-                prog = Gtk.Label()
-                prog.set_markup(f"<span foreground='{self.cfg['tenue']}' size='small'>"
-                                f"{hechos}/{len(lista_todos)}</span>")
-                caja.pack_end(prog, False, False, 0)
+            cuando = relativo(tarea.get("hecha_en") or tarea.get("actualizada") or 0)
+            if cuando:
+                hora = Gtk.Label()
+                hora.set_markup(f"<span foreground='{self.cfg['tenue']}' size='small'>"
+                                f"{escapar(cuando)}</span>")
+                caja.pack_end(hora, False, False, 0)
             fila.add(caja)
-            fila.set_tooltip_text(
-                f"{sesion['titulo']}\n{sesion.get('carpeta', '')}\n"
-                f"{'en curso' if sesion.get('ocupada') else 'terminada'} · "
-                f"{relativo(sesion.get('actualizada', 0))}\nClic para abrir la sesión")
-            fila.connect("clicked", lambda _b, s=sesion: self._abrir_terminal_opencode(s))
-            self.rail_opencode_lista.pack_start(fila, False, False, 0)
-        self.rail_opencode_lista.show_all()
+            pasos = tarea.get("pasos") or []
+            detalle = f"{len(pasos)} paso{'s' if len(pasos) != 1 else ''}" if pasos else "sin pasos"
+            fila.set_tooltip_text(f"{tarea.get('titulo', '')}\n"
+                                  f"{tarea.get('proyecto') or 'sin proyecto'} · terminada {cuando}"
+                                  f" · {detalle}\nClic para ver las tareas")
+            fila.connect("clicked", lambda *_: self.ir("tareas"))
+            self.rail_tareas_lista.pack_start(fila, False, False, 0)
+        self.rail_tareas_lista.show_all()
         self._ajustar_rail_tareas()
 
     def _pintar_sesiones(self, ok, sesiones, error, todos=None):
@@ -2333,8 +2281,6 @@ class Ventana(Gtk.ApplicationWindow):
             hijo.destroy()
         if not ok:
             self.opencode_estado.set_text(error)
-            self._rail_tareas = False
-            self._ajustar_rail_tareas()
             return False
         todos = todos or {}
         self.sesiones = sesiones
@@ -2374,7 +2320,6 @@ class Ventana(Gtk.ApplicationWindow):
             fila.pack_end(abrir, False, False, 0)
             self.lista_sesiones.pack_start(fila, False, False, 0)
         self.lista_sesiones.show_all()
-        self._pintar_rail_tareas(sesiones, todos)
         return False
 
     def _abrir_terminal_opencode(self, sesion: dict | None):
@@ -2752,6 +2697,17 @@ class Ventana(Gtk.ApplicationWindow):
         self.preview_caja.show_all()
 
     def _actualizar_estado(self):
+        try:
+            disco = leer_tareas()
+        except Exception:
+            disco = None
+        if disco is not None and disco != self.tareas:
+            self.tareas = disco
+            if getattr(self, "vista", "") == "tareas":
+                self.recargar_tareas()
+            else:
+                self._pintar_rail_tareas()
+
         def trabajo():
             ollama = ollama_vivo()
             ok, _, _ = sesiones_opencode()

@@ -34,9 +34,11 @@ navegador, sin Electron y sin servidores de por medio.
 - **Personalización en vivo**: colores, tipografías, tamaños, densidad, ancho de
   la barra, imagen de la barra, paleta del terminal y distribución. Todo con
   vista previa y guardado automático.
-- **Aviso de tareas** abajo a la izquierda: pendientes y en curso siempre;
-  terminadas durante 30 segundos. Las preguntas de la IA se responden ahí mismo
-  con botones; las decisiones complejas se abren en su pantalla.
+- **Aviso flotante** abajo a la izquierda: solo para las preguntas de la IA (se
+  responden ahí mismo con botones) y los recordatorios.
+- **Tareas terminadas en la barra lateral**: debajo de OpenCode, las últimas
+  tareas cerradas con ✓, su proyecto y cuánto hace que se cerraron. Cada fila
+  abre Tareas; se refresca sola y con ↻ relee `data/tareas.json`.
 
 ## Lo que no hace
 
@@ -49,7 +51,7 @@ navegador, sin Electron y sin servidores de por medio.
   versión web opcional.
 - La personalización cambia colores, letras, densidades, barra y división de
   terminales; no es un editor de arrastrar y soltar cada panel a cualquier sitio.
-- El aviso de tareas se oculta en pantalla completa para no tapar las terminales.
+- El aviso de preguntas se oculta en pantalla completa para no tapar las terminales.
 
 ## Requisitos
 
@@ -113,46 +115,48 @@ se aplica **al momento**:
 La configuración se guarda en `data/config.json` y se conserva entre sesiones.
 No hay que reiniciar.
 
-## Aviso de tareas y decisiones
+## Aviso de preguntas y recordatorios
 
-Abajo a la izquierda aparece el aviso de la **sesión activa**, desde que abres la
-app: «SESIÓN HH:MM · n procesos». Muestra los procesos abiertos (en curso con
-punto de latón), el **siguiente paso** de cada uno y un botón **▶ Continuar** que
-avanza y abre el chat correspondiente. Los procesos terminados se quedan 30
-segundos y desaparecen; los pendientes siguen hasta que se cierren.
+Abajo a la izquierda aparece un aviso cuando la **IA termina con una pregunta**:
+se responde ahí mismo con botones (Sí/No o las opciones que haya dado) y
+**Abrir** lleva a la pantalla correspondiente. Ya no lista procesos: las tareas
+viven en la pantalla Tareas y sus terminadas, en la barra lateral.
 
 El aviso se puede **arrastrar** desde el asa ⋮⋮ a cualquier parte de la ventana
 (la posición se guarda). La **X** lo quita y la campana de la cabecera lo vuelve
 a mostrar. El botón de **reloj** programa un recordatorio: cierra el aviso y lo
 reabre a los minutos que indiques (1–180).
 
-Cuando la IA termina con una pregunta, la pregunta aparece en ese aviso con
-botones (Sí/No o las opciones que haya dado). Al pulsar una, la respuesta se
-envía a la IA. Si la decisión es compleja, **Abrir** lleva a IA con la pregunta
-preparada. Otras herramientas pueden dejar preguntas en `data/decisiones.json`
-con este formato:
+Otras herramientas pueden dejar preguntas en `data/decisiones.json` con este
+formato:
 
 ```json
 [{"id": "d1", "pregunta": "¿Aplico el cambio?", "opciones": ["Sí", "No"],
   "vista": "ia", "origen": "externo"}]
 ```
 
-## Tareas de OpenCode en Timón
+## Tareas terminadas en la barra lateral
 
-Las sesiones/procesos de OpenCode aparecen ahora **debajo de OpenCode en la barra
-lateral** de Timón («TAREAS OPENCODE»): las que están trabajando con punto de
-latón y las terminadas con ✓. Cada fila abre la sesión; si la sesión tiene tareas
-registradas (`todowrite`), muestra su progreso.
+Debajo de **OpenCode**, la barra lateral muestra la sección **TERMINADAS**: las
+cuatro últimas tareas de Timón cerradas (✓), con su tiempo relativo y su proyecto
+en el tooltip. Cada fila abre Tareas; **Ver tareas** hace lo mismo y el ↻ relee
+`data/tareas.json` (útil si otra ventana o la versión web las cambia). La lista se
+recalcula sola al marcar o cerrar una tarea y cada 40 segundos, y solo se muestra
+con la barra visible y la ventana de 900 px o más de ancho.
 
-La vista **OpenCode** pasa a llamarse **Tareas de OpenCode**: cada fila lleva su
-estado (**EN CURSO** / **TERMINADA**), la carpeta, el modelo y las tareas que
-tenga, con el botón Abrir.
+## Sesiones de OpenCode
+
+La vista **OpenCode** (menú lateral) lista ahora «Tareas de OpenCode»: las
+sesiones del servidor local con su estado (**EN CURSO** / **TERMINADA**), la
+carpeta, el modelo y el progreso de sus `todowrite`. **Abrir** las lanza con
+`opencode --session`. Se refresca al entrar y cada 30 segundos mientras esa vista
+está abierta.
 
 Para que esa lista no se duplique en el CLI, `~/.config/opencode/cli.json` queda
 con la barra lateral oculta y las **pestañas de sesión desactivadas**
-(`"tabs": {"mode": "off"}`). Así los procesos viven solo en Timón. Si algún día
-quieres recuperar las pestañas del CLI, pon `"mode": "auto"` (hay una copia del
-archivo anterior al lado, `cli.json.bak-timon-*`).
+(`"tabs": {"mode": "off"}`). Si algún día quieres recuperar las pestañas del CLI,
+pon `"mode": "auto"` (hay una copia del archivo anterior al lado,
+`cli.json.bak-timon-*`).
 
 ## IA local: DeepSeek sin censura y modo tareas
 
