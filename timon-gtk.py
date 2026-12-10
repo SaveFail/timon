@@ -1165,7 +1165,7 @@ class Ventana(Gtk.ApplicationWindow):
             self.notebook.set_show_tabs(False)
             self.boton_salir.show()
             self.notif.hide()
-            self.compose.hide()
+            self.compose.show_all()
             self.fullscreen()
             self._refrescar_cabeceras_split()
             GLib.idle_add(self._enfocar_split if self.stack_terminal.get_visible_child_name() == "dividida"

@@ -35,7 +35,7 @@ Con el lanzador del menú se abre igual. La app no usa navegador.
 - **Barra de chat** (abajo): escribe o dicta y pulsa **Enter**; el texto se
   teclea en la terminal activa y se ejecuta, igual que si lo escribieras. La
   etiqueta de la izquierda dice a cuál va (**→ Terminal 1**, **→ Shell**…). Con
-  dos terminales juntas, recibe la que tenga el foco. No aparece en pantalla
+  dos terminales juntas, recibe la que tenga el foco. También está en pantalla
   completa.
 - Los procesos que dejes abiertos se terminan al cerrar la app.
 

@@ -149,7 +149,7 @@ Lo que escribas o dictes se teclea en la terminal activa al pulsar **Enter**, ta
 cual como si lo escribieras a mano: sirve para el shell, para `opencode` o para
 cualquier TUI. El foco se queda en la barra, así que puedes mandar varias
 instrucciones seguidas. Con dos terminales juntas, el destino es la que tenga el
-foco. En pantalla completa la barra se oculta para dejar la terminal sola.
+foco. Sigue disponible en pantalla completa, que es donde más se usa.
 
 ## Tareas terminadas en la barra lateral
 
