@@ -40,6 +40,12 @@ comprobar("lee decisión", len(mod.cargar_decisiones()), 1)
 mod.guardar_decisiones([{"id": "d1", "pregunta": "¿Sigo?", "opciones": ["Sí", "No"], "respuesta": "Sí"}])
 comprobar("oculta respondida", len(mod.cargar_decisiones()), 0)
 
+accion = mod.extraer_accion('```accion\n{"tipo":"comando","comando":"echo hola","cwd":"/tmp"}\n```')
+comprobar("detecta comando", accion.get("comando") if accion else None, "echo hola")
+comprobar("sin acción", mod.extraer_accion("solo texto"), None)
+accion_raw = mod.extraer_accion('texto antes\n{"tipo":"comando","comando":"ls -la"}\ntexto después')
+comprobar("detecta JSON suelto", accion_raw.get("comando") if accion_raw else None, "ls -la")
+
 mod.CONFIG = Path(os.environ["TIMON_DATOS"]) / "config.json"
 mod.guardar_config({**mod.CFG_DEFECTO, "fondo": "#123456", "tam_ui": 15})
 cfg = mod.cargar_config()
@@ -60,5 +66,5 @@ try:
 except ValueError:
     comprobar("rechaza título vacío", "ValueError", "ValueError")
 
-print(f"\n  {16 - fallos} pasan · {fallos} fallan")
+print(f"\n  {19 - fallos} pasan · {fallos} fallan")
 sys.exit(1 if fallos else 0)

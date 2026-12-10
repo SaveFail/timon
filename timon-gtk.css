@@ -278,3 +278,13 @@ button.continuar {
   min-height: 18px;
 }
 .notificacion button.icono:hover { background: rgba(255, 255, 255, .08); border-radius: 5px; }
+
+.accion-caja {
+  background-color: rgba(39, 32, 27, .96);
+  border: 1px solid #c19a5b;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.accion-titulo { font-size: 9px; letter-spacing: 1.2px; }
+.accion-detalle { font-family: "JetBrains Mono"; font-size: 10.5px; color: #e6d9c5; }
+.accion-detalle text { background-color: transparent; }

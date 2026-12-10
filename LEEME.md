@@ -76,7 +76,11 @@ para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 
 - La pestaña **IA local** usa Ollama en `127.0.0.1:11434`.
 - Si está parado: `docker start ollama` o `ollama serve`.
-- El selector se llena con `ollama list`.
+- El selector se llena con `ollama list` y prefiere
+  `huihui_ai/deepseek-r1-abliterated:14b`, la versión sin censura instalada.
+- **Modo tareas**: la IA puede proponer un comando o escribir un archivo. Timón
+  lo muestra en una tarjeta; pulsa **Ejecutar** para hacerlo (o Cancelar). El
+  resultado vuelve al modelo para el siguiente paso. Nada se ejecuta solo.
 - Las respuestas con viñetas muestran **Añadir N tareas**.
 
 ## 7. OpenCode
@@ -84,6 +88,8 @@ para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 - La pestaña **OpenCode** lee las sesiones de `127.0.0.1:49374` con la clave de
   `~/.config/opencode/service.json`.
 - **Abrir** crea una pestaña con `opencode --session` en la carpeta de la sesión.
+- El modelo local aparece como `ollama/huihui_ai/deepseek-r1-abliterated:14b`;
+  **Continuar → OpenCode** de un proceso lo usa.
 - **Nueva sesión** abre `opencode` en tu carpeta personal.
 
 ## 8. Dictado

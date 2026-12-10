@@ -52,6 +52,21 @@ SISTEMA_IA = (
     "devuelve solo una lista de pasos, una por línea, empezando por '- '."
 )
 
+SISTEMA_TAREAS = (
+    "Eres Timón, un agente local en el escritorio Linux del usuario. "
+    "Puedes crear o modificar archivos y ejecutar comandos, pero el usuario debe confirmar cada acción. "
+    "Cuando el usuario te pida hacer algo, responde con una sola acción en un bloque exacto:\n"
+    "```accion\n"
+    "{\"tipo\":\"comando\",\"cwd\":\"/home/save\",\"comando\":\"ls -la\",\"explicacion\":\"qué hace\"}\n"
+    "```\n"
+    "o\n"
+    "```accion\n"
+    "{\"tipo\":\"archivo\",\"ruta\":\"/home/save/ejemplo.txt\",\"contenido\":\"texto completo\",\"explicacion\":\"qué crea\"}\n"
+    "```\n"
+    "Usa rutas absolutas, una acción por respuesta y no digas que la ejecutaste: el usuario pulsa Ejecutar. "
+    "Para conversación normal, responde sin bloque. Si falta información, pregunta antes de proponer la acción."
+)
+
 CONFIG = DATOS / "config.json"
 CFG_DEFECTO = {
     "fondo": "#1d1815", "superficie": "#27201b", "borde": "#3b2e25",
@@ -63,6 +78,7 @@ CFG_DEFECTO = {
     "densidad": "normal", "sidebar": 230, "sidebar_visible": True,
     "sidebar_lado": "izquierda",
     "notif_movida": False, "notif_x": 14, "notif_y": 14, "recordatorio_min": 5,
+    "modelo_ia": "", "modo_tareas": True,
     "dividida": False, "dividida_vertical": False,
     "imagen_rail": "", "paleta": "timon",
 }
@@ -256,6 +272,38 @@ def corregir_dictado(texto: str) -> str:
     return s
 
 
+def _accion_valida(datos) -> bool:
+    if not isinstance(datos, dict):
+        return False
+    tipo = datos.get("tipo")
+    if tipo == "comando":
+        return bool(str(datos.get("comando", "")).strip())
+    if tipo == "archivo":
+        return bool(str(datos.get("ruta", "")).strip())
+    return False
+
+
+def extraer_accion(texto: str):
+    for bloque in re.findall(r"```(?:accion|action|json)?\s*\n(.*?)```", texto, re.S | re.I):
+        try:
+            datos = json.loads(bloque.strip())
+        except Exception:
+            continue
+        if _accion_valida(datos):
+            return datos
+    decodificador = json.JSONDecoder()
+    for indice, caracter in enumerate(texto):
+        if caracter != "{":
+            continue
+        try:
+            datos, _ = decodificador.raw_decode(texto[indice:])
+        except Exception:
+            continue
+        if _accion_valida(datos):
+            return datos
+    return None
+
+
 def extraer_decision(texto: str):
     if "?" not in texto:
         return None
@@ -416,6 +464,7 @@ class Ventana(Gtk.ApplicationWindow):
         self.ruta_grabacion = ""
         self.historial_ia: list[dict] = []
         self.ia_actual = ""
+        self.accion_actual = None
         self._aviso_id = 0
         self.notif_oculta = False
         self._recordatorio_id = None
@@ -903,6 +952,9 @@ class Ventana(Gtk.ApplicationWindow):
         .salir {{ background-color: {c['superficie']}; border-color: {c['acento']};
                   color: {c['texto']}; }}
         .notificacion {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
+        .accion-caja {{ background-color: {c['superficie']}; border-color: {c['acento']}; }}
+        .accion-titulo {{ color: {c['acento']}; }}
+        .accion-detalle {{ color: {c['texto']}; }}
         .decision {{ background-color: {c['vino']}; border-color: {c['acento']}; }}
         .split-cab {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
         """
@@ -1614,8 +1666,12 @@ class Ventana(Gtk.ApplicationWindow):
     def _abrir_chat_proceso(self, tarea: dict, prompt: str):
         destino = tarea.get("continuar_en", "ia")
         if destino == "opencode":
-            argv = ([str(OPENCODE_BIN), "--prompt", prompt] if OPENCODE_BIN.exists()
-                    else ["opencode", "--prompt", prompt])
+            base = str(OPENCODE_BIN) if OPENCODE_BIN.exists() else "opencode"
+            argv = [base]
+            modelo_local = self.cfg.get("modelo_ia", "")
+            if modelo_local:
+                argv += ["--model", f"ollama/{modelo_local}"]
+            argv += ["--prompt", prompt]
             self.ir("terminal")
             self.nueva_terminal("Proceso · " + tarea.get("titulo", "")[:18], str(CASA), argv)
         elif destino == "terminal":
@@ -1786,10 +1842,16 @@ class Ventana(Gtk.ApplicationWindow):
         barra.pack_start(etiqueta("Modelo local", "rotulo"), False, False, 0)
         self.combo_modelos = Gtk.ComboBoxText()
         self.combo_modelos.set_size_request(300, -1)
+        self.combo_modelos.connect("changed", lambda c: self._guardar_modelo(c.get_active_text()))
         barra.pack_start(self.combo_modelos, False, False, 0)
         refrescar = icono_boton("view-refresh-symbolic", "Recargar modelos")
         refrescar.connect("clicked", lambda *_: self.cargar_modelos())
         barra.pack_start(refrescar, False, False, 0)
+        self.modo_tareas = Gtk.CheckButton(label="Modo tareas")
+        self.modo_tareas.set_active(bool(self.cfg.get("modo_tareas", True)))
+        self.modo_tareas.set_tooltip_text("La IA puede proponer comandos y archivos; tú confirmas")
+        self.modo_tareas.connect("toggled", self._cambiar_modo_tareas)
+        barra.pack_start(self.modo_tareas, False, False, 0)
         limpiar = Gtk.Button(label="Limpiar")
         limpiar.connect("clicked", lambda *_: self.limpiar_ia())
         barra.pack_end(limpiar, False, False, 0)
@@ -1812,10 +1874,43 @@ class Ventana(Gtk.ApplicationWindow):
         self.ia_buffer.create_tag("quien", foreground="#c19a5b", weight=Pango.Weight.BOLD)
         self.ia_buffer.create_tag("texto", foreground="#efe3d0")
         self.ia_buffer.create_tag("tenue", foreground="#a08a73")
+        self.ia_buffer.create_tag("salida", foreground="#c7b9a6", family="JetBrains Mono")
         con_estilo(self.ia_texto, "chat")
         scroll.add(self.ia_texto)
         caja.pack_start(scroll, True, True, 0)
         self.ia_mostrar_vacio()
+
+        self.accion_caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        con_estilo(self.accion_caja, "accion-caja")
+        self.accion_titulo = Gtk.Label()
+        self.accion_titulo.set_xalign(0)
+        con_estilo(self.accion_titulo, "accion-titulo")
+        self.accion_detalle = Gtk.TextView()
+        self.accion_detalle.set_editable(False)
+        self.accion_detalle.set_cursor_visible(False)
+        self.accion_detalle.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.accion_detalle.set_size_request(-1, 92)
+        con_estilo(self.accion_detalle, "accion-detalle")
+        self.accion_scroll = Gtk.ScrolledWindow()
+        self.accion_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.accion_scroll.add(self.accion_detalle)
+        botones = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.accion_ejecutar = Gtk.Button(label="Ejecutar")
+        con_estilo(self.accion_ejecutar, "primario")
+        self.accion_ejecutar.connect("clicked", lambda *_: self.ejecutar_accion())
+        self.accion_cancelar = Gtk.Button(label="Cancelar")
+        self.accion_cancelar.connect("clicked", lambda *_: self.cancelar_accion())
+        botones.pack_start(self.accion_ejecutar, False, False, 0)
+        botones.pack_start(self.accion_cancelar, False, False, 0)
+        self.accion_caja.pack_start(self.accion_titulo, False, False, 0)
+        self.accion_caja.pack_start(self.accion_scroll, False, False, 0)
+        self.accion_caja.pack_start(botones, False, False, 0)
+        self.accion_reveal = Gtk.Revealer()
+        self.accion_reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
+        self.accion_reveal.set_transition_duration(160)
+        self.accion_reveal.add(self.accion_caja)
+        self.accion_reveal.set_reveal_child(False)
+        caja.pack_start(self.accion_reveal, False, False, 0)
 
         acciones = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.boton_ia_tareas = Gtk.Button(label="Añadir viñetas como tareas")
@@ -1866,16 +1961,34 @@ class Ventana(Gtk.ApplicationWindow):
             GLib.idle_add(self._pintar_modelos, modelos)
         threading.Thread(target=trabajo, daemon=True).start()
 
+    def _guardar_modelo(self, modelo):
+        if modelo and modelo != "Sin modelos":
+            self.cfg["modelo_ia"] = modelo
+            guardar_config(self.cfg)
+
+    def _cambiar_modo_tareas(self, boton):
+        self.cfg["modo_tareas"] = bool(boton.get_active())
+        guardar_config(self.cfg)
+
     def _pintar_modelos(self, modelos):
         actual = self.combo_modelos.get_active_text()
         self.combo_modelos.remove_all()
         for modelo in modelos:
             self.combo_modelos.append_text(modelo)
         if modelos:
-            if actual in modelos:
-                self.combo_modelos.set_active(modelos.index(actual))
+            preferido = self.cfg.get("modelo_ia")
+            if preferido in modelos:
+                elegido = preferido
             else:
-                self.combo_modelos.set_active(0)
+                candidatos = [m for m in modelos
+                              if "deepseek" in m.lower() and ("abliter" in m.lower() or "r1" in m.lower())]
+                if candidatos:
+                    elegido = candidatos[0]
+                elif actual in modelos:
+                    elegido = actual
+                else:
+                    elegido = modelos[0]
+            self.combo_modelos.set_active(modelos.index(elegido))
             self.ia_estado.set_text(f"Ollama · {len(modelos)} modelo{'s' if len(modelos) != 1 else ''}")
         else:
             self.combo_modelos.append_text("Sin modelos")
@@ -1895,6 +2008,8 @@ class Ventana(Gtk.ApplicationWindow):
             self.avisar("No hay modelos locales. Arranca Ollama y recarga.", malo=True)
             return
         self.ia_entrada.set_text("")
+        self.accion_actual = None
+        self.accion_reveal.set_reveal_child(False)
         self.historial_ia.append({"rol": "yo", "texto": texto})
         self.ia_insertar("\nTú\n", "quien")
         self.ia_insertar(texto + "\n", "texto")
@@ -1903,10 +2018,11 @@ class Ventana(Gtk.ApplicationWindow):
         self.boton_ia_tareas.hide()
         self.ia_estado.set_text("Pensando…")
         historial = self.historial_ia[-12:]
-        threading.Thread(target=self._hilo_ia, args=(modelo, historial), daemon=True).start()
+        modo = bool(self.modo_tareas.get_active())
+        threading.Thread(target=self._hilo_ia, args=(modelo, historial, modo), daemon=True).start()
 
-    def _hilo_ia(self, modelo: str, historial: list[dict]):
-        mensajes = [{"role": "system", "content": SISTEMA_IA}]
+    def _hilo_ia(self, modelo: str, historial: list[dict], modo: bool = False):
+        mensajes = [{"role": "system", "content": SISTEMA_TAREAS if modo else SISTEMA_IA}]
         for turno in historial:
             mensajes.append({"role": "assistant" if turno["rol"] == "ia" else "user",
                              "content": turno["texto"]})
@@ -1917,7 +2033,7 @@ class Ventana(Gtk.ApplicationWindow):
                                           method="POST")
         acumulado = []
         try:
-            with urllib.request.urlopen(peticion, timeout=180) as respuesta:
+            with urllib.request.urlopen(peticion, timeout=600) as respuesta:
                 for linea in respuesta:
                     linea = linea.strip()
                     if not linea:
@@ -1956,9 +2072,96 @@ class Ventana(Gtk.ApplicationWindow):
             if len(viñetas) >= 2:
                 self.boton_ia_tareas.set_label(f"Añadir {len(viñetas)} tareas")
                 self.boton_ia_tareas.show()
-            self.ia_estado.set_text("Listo · 127.0.0.1")
-            self.registrar_decision_ia(final)
+            accion = extraer_accion(final)
+            if accion:
+                self._mostrar_accion(accion)
+                self.ia_estado.set_text("Acción propuesta · revisa y ejecuta")
+            else:
+                self.ia_estado.set_text("Listo · 127.0.0.1")
+                self.registrar_decision_ia(final)
         self.ia_insertar("\n", "texto")
+        return False
+
+    def _mostrar_accion(self, accion: dict):
+        self.accion_actual = accion
+        tipo = accion.get("tipo")
+        acento = self.cfg["acento"]
+        if tipo == "comando":
+            comando = str(accion.get("comando", ""))
+            cwd = str(accion.get("cwd") or CASA)
+            detalle = (f"{accion.get('explicacion', '')}\n\n"
+                       f"$ {comando}\n\ncwd: {cwd}")
+            titulo = f"<span foreground='{acento}'>COMANDO PROPUESTO</span>"
+        else:
+            ruta = str(accion.get("ruta", ""))
+            contenido = str(accion.get("contenido", ""))
+            recorte = contenido[:700] + ("…" if len(contenido) > 700 else "")
+            detalle = (f"{accion.get('explicacion', '')}\n\n"
+                       f"Archivo: {ruta}\n\n{recorte}")
+            titulo = f"<span foreground='{acento}'>ARCHIVO PROPUESTO</span>"
+        self.accion_titulo.set_markup(titulo)
+        self.accion_detalle.get_buffer().set_text(detalle)
+        self.accion_caja.show_all()
+        self.accion_reveal.set_reveal_child(True)
+        self.avisar("La IA propone una acción. Revísala y pulsa Ejecutar.")
+
+    def cancelar_accion(self):
+        self.accion_actual = None
+        self.accion_reveal.set_reveal_child(False)
+        self.ia_insertar("\nAcción cancelada.\n", "tenue")
+
+    def ejecutar_accion(self):
+        if not self.accion_actual:
+            return
+        accion = self.accion_actual
+        self.accion_actual = None
+        self.accion_reveal.set_reveal_child(False)
+        self.ia_estado.set_text("Ejecutando…")
+        threading.Thread(target=self._hilo_accion, args=(accion,), daemon=True).start()
+
+    def _hilo_accion(self, accion: dict):
+        tipo = accion.get("tipo")
+        try:
+            if tipo == "comando":
+                comando = str(accion.get("comando", ""))
+                cwd = str(accion.get("cwd") or CASA)
+                if not os.path.isdir(cwd):
+                    cwd = str(CASA)
+                proceso = subprocess.run(["bash", "-lc", comando], cwd=cwd,
+                                         capture_output=True, text=True, errors="replace",
+                                         timeout=300)
+                salida = (proceso.stdout or "") + (proceso.stderr or "")
+                salida = salida.strip() or "(sin salida)"
+                if len(salida) > 8000:
+                    salida = salida[:8000] + "\n… (recortado)"
+                resultado = (f"Comando: {comando}\ncwd: {cwd}\n"
+                             f"Código: {proceso.returncode}\n\n{salida}")
+            elif tipo == "archivo":
+                ruta = Path(str(accion.get("ruta", ""))).expanduser()
+                if not ruta.is_absolute():
+                    ruta = CASA / ruta
+                contenido = str(accion.get("contenido", ""))
+                ruta.parent.mkdir(parents=True, exist_ok=True)
+                ruta.write_text(contenido, "utf-8")
+                resultado = f"Archivo escrito: {ruta}\n{len(contenido)} caracteres."
+            else:
+                resultado = "Acción no reconocida."
+        except subprocess.TimeoutExpired:
+            resultado = "El comando tardó más de 5 minutos y se detuvo."
+        except Exception as error:
+            resultado = f"No pude ejecutar la acción: {error}"
+        GLib.idle_add(self._accion_terminada, resultado)
+
+    def _accion_terminada(self, resultado: str):
+        self.ia_insertar("\nResultado\n", "quien")
+        self.ia_insertar(resultado[:8000] + "\n", "salida")
+        self.ia_estado.set_text("Listo · 127.0.0.1")
+        self.avisar("Acción ejecutada.")
+        if self.modo_tareas.get_active():
+            prompt = ("Resultado de la acción:\n" + resultado[:8000]
+                      + "\n\nSi hace falta otro paso, propone la siguiente acción. "
+                        "Si el trabajo está terminado, resume el resultado.")
+            self.enviar_ia(texto=prompt)
         return False
 
     def tareas_desde_ia(self):

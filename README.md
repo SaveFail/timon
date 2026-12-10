@@ -137,6 +137,45 @@ con este formato:
   "vista": "ia", "origen": "externo"}]
 ```
 
+## IA local: DeepSeek sin censura y modo tareas
+
+En Ollama está instalado **`huihui_ai/deepseek-r1-abliterated:14b`**, una versión
+*abliterated* de DeepSeek-R1 (9 GB, Q4). Es un modelo de la comunidad con los
+filtros de rechazo reducidos: puede responder temas que el modelo original evita.
+Corre en CPU; es más lento que un modelo pequeño, pero razona y escribe código.
+
+En otro equipo:
+
+```bash
+docker exec ollama ollama pull huihui_ai/deepseek-r1-abliterated:14b
+```
+
+En **IA local** aparece en el selector y Timón lo prefiere si está disponible.
+Con **Modo tareas** activado (por defecto), puedes pedirle trabajo, no solo
+preguntas:
+
+- El modelo propone **una acción** por respuesta: un comando (`bash`) o escribir
+  un archivo, con su explicación.
+- Timón muestra una tarjeta con el comando o la ruta. **Nada se ejecuta hasta que
+  pulses Ejecutar**; Cancelar la descarta.
+- Al ejecutar, el resultado se añade al chat y se le devuelve al modelo para que
+  proponga el siguiente paso. Cada paso vuelve a pedir confirmación.
+- Los comandos corren con tu usuario y en la carpeta indicada. Revisa siempre la
+  tarjeta antes de aceptar.
+
+Ejemplos: «crea un script en ~/bin/saluda.sh que salude y dale permisos»,
+«revisa qué ocupa espacio en ~/Descargas y propón qué borrar», «hazme una web
+simple en ~/web y ábrela».
+
+Si el modelo 14B te resulta lento, instala la versión 8B y selecciónala:
+
+```bash
+docker exec ollama ollama pull huihui_ai/deepseek-r1-abliterated:8b
+```
+
+OpenCode también lo ve como `ollama/huihui_ai/deepseek-r1-abliterated:14b`; el
+botón **Continuar → OpenCode** de un proceso usa ese modelo local.
+
 ## Consumo
 
 La app completa ronda **90–100 MB de RAM** (GTK + VTE + Python), sin ningún
