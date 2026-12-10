@@ -38,6 +38,7 @@ const estado = {
   tareasCargadas: false,
   tareaEditando: null,
   opencodeUrl: "",
+  enfoque: false,
 };
 
 /* ─────────────────────────── red ─────────────────────────── */
@@ -74,6 +75,7 @@ const VISTAS = {
 
 function ir(vista) {
   if (!VISTAS[vista]) return;
+  if (estado.enfoque && vista !== "terminales") alternarEnfoque(false);
   estado.vista = vista;
   document.body.dataset.vista = vista;
   $$(".menu-item").forEach((b) => {
@@ -110,6 +112,26 @@ function actualizarKicker() {
     const modelo = $("#modelo-ia")?.value;
     k.textContent = modelo ? `${modelo} · 127.0.0.1` : "Ollama · 127.0.0.1";
   }
+}
+
+function alternarEnfoque(activar) {
+  const nuevo = activar === undefined ? !estado.enfoque : !!activar;
+  if (nuevo && !estado.terminales.length) {
+    avisar("Abre una terminal primero.", "malo");
+    return;
+  }
+  estado.enfoque = nuevo;
+  document.body.classList.toggle("enfoque", nuevo);
+  $("#salir-enfoque").classList.toggle("oculto", !nuevo);
+  const boton = $("#btn-enfoque span");
+  if (boton) boton.textContent = nuevo ? "Salir" : "Enfocar";
+  const activo = estado.paneles.get(estado.activa);
+  $("#enfoque-nombre").textContent = activo ? activo.ficha.titulo : "Terminal";
+  requestAnimationFrame(() => {
+    ajustarTodo();
+    setTimeout(ajustarTodo, 120);
+    if (nuevo && activo && activo.vivo) activo.terminal.focus();
+  });
 }
 
 function pintarAccionesCabecera() {
@@ -571,6 +593,8 @@ function ajustarTodo() {
 
 function activarTerminal(id) {
   estado.activa = id;
+  const nombre = estado.paneles.get(id)?.ficha.titulo;
+  if (nombre) $("#enfoque-nombre").textContent = nombre;
   estado.paneles.forEach((registro, clave) => {
     registro.panel.classList.toggle("activo", clave === id);
   });
@@ -621,6 +645,7 @@ async function cerrarTerminal(id) {
   }
   pintarPestanas();
   actualizarVacioTerminales();
+  if (estado.enfoque && !estado.terminales.length) alternarEnfoque(false);
 }
 
 async function compartirTerminal(id) {
@@ -1240,6 +1265,8 @@ function conectarEventos() {
 
   $$("#modo-layout button").forEach((b) => b.addEventListener("click", () => aplicarModo(b.dataset.modo)));
   $("#btn-compartir").addEventListener("click", () => estado.activa ? compartirTerminal(estado.activa) : avisar("Abre una terminal primero.", "malo"));
+  $("#btn-enfoque").addEventListener("click", () => alternarEnfoque());
+  $("#salir-enfoque").addEventListener("click", () => alternarEnfoque(false));
 
   $("#refrescar-sesiones").addEventListener("click", cargarSesiones);
   $("#nueva-sesion").addEventListener("click", () => abrirTerminal({ titulo: "OpenCode", argv: ["opencode"], origen: "opencode" }));
@@ -1291,6 +1318,11 @@ function conectarEventos() {
       const mapa = { "1": "tareas", "2": "terminales", "3": "opencode", "4": "ia" };
       if (mapa[e.key]) { e.preventDefault(); ir(mapa[e.key]); }
     }
+    if (e.ctrlKey && e.shiftKey && (e.key === "f" || e.key === "F")) {
+      e.preventDefault();
+      if (estado.vista !== "terminales" && estado.terminales.length) ir("terminales");
+      alternarEnfoque();
+    }
     if (e.ctrlKey && e.shiftKey && (e.key === "t" || e.key === "T")) {
       e.preventDefault();
       abrirTerminal({ titulo: "Shell" });
@@ -1331,6 +1363,14 @@ async function iniciar() {
   pintarDictado();
   cargarModelos();
   setInterval(cargarEstado, 60000);
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("vista") === "terminales" || params.get("enfoque") === "1") ir("terminales");
+  if (params.get("enfoque") === "1") {
+    if (!estado.terminales.length) await abrirTerminal({ titulo: "Shell" });
+    alternarEnfoque(true);
+    history.replaceState(null, "", location.pathname);
+  }
 }
 
 document.addEventListener("DOMContentLoaded", iniciar);

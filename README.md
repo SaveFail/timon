@@ -10,6 +10,7 @@ OpenCode y las abre como una pestaña más.
 
 <img src="capturas/tareas.png" alt="Tareas con pasos y progreso" width="820">
 <img src="capturas/terminales.png" alt="Dos terminales en disposición juntas" width="820">
+<img src="capturas/terminal-completa.png" alt="Terminal a pantalla completa, sin cabecera ni pestañas" width="820">
 
 ## Qué hace
 
@@ -21,6 +22,8 @@ OpenCode y las abre como una pestaña más.
   todas en pantalla. La elección se recuerda.
 - **Enlace para compartir**: cada terminal tiene una vista de solo lectura en
   `/ver/<id>`, para abrirla en otra ventana o en el móvil.
+- **Pantalla completa**: el botón **Enfocar** (o `Ctrl+Shift+F`) esconde el rail,
+  la cabecera, las pestañas y el título del panel: queda solo la terminal.
 - **OpenCode**: lista las conversaciones del servidor local y las abre con
   `opencode --session <id>` en la carpeta que les corresponde.
 - **IA local** con Ollama, en streaming. Las respuestas con viñetas se convierten
@@ -57,10 +60,19 @@ cd timon
 ```
 
 Abre <http://127.0.0.1:8096>. Para dejarlo como servicio de usuario, con lanzador
-en el menú de aplicaciones:
+en el menú de aplicaciones y el comando `timon`:
 
 ```bash
 ./instalar.sh
+```
+
+Desde cualquier terminal:
+
+```bash
+timon            # arranca si hace falta y abre la cabina como ventana
+timon terminal   # abre directo una terminal a pantalla completa
+timon estado     # servidor, servicio y memoria
+timon parar      # lo detiene
 ```
 
 Desde el móvil, en la misma red: `./run.sh --host 0.0.0.0` y entra en
@@ -73,6 +85,7 @@ Detener: `./parar.sh`. Comprobar que todo responde: `./pruebas.sh`.
 | Tecla | Qué hace |
 | --- | --- |
 | `Alt` + `1…4` | Cambiar de sección |
+| `Ctrl` + `Shift` + `F` | Terminal a pantalla completa (entrar o salir) |
 | `Ctrl` + `Shift` + `T` | Nueva terminal |
 | `Ctrl` + `Shift` + `D` | Abrir el dictado |
 | `Esc` | Cerrar el dictado o el diálogo |

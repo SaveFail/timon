@@ -948,6 +948,51 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .aviso.malo { border-color: rgba(210, 110, 90, .5); }
 @keyframes subirAviso { from { opacity: 0; transform: translateY(8px); } }
 
+/* ───────────────────────── terminal a pantalla completa ───────────────────────── */
+body.enfoque .app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+body.enfoque .lienzo { align-items: stretch; }
+body.enfoque .rail,
+body.enfoque .cabecera,
+body.enfoque .barra-terminal { display: none !important; }
+
+body.enfoque .lienzo { padding: 0; }
+body.enfoque .vista { max-width: none; padding: 0; overflow: hidden; }
+body.enfoque #vista-terminales { padding-bottom: 0; }
+body.enfoque .paneles { gap: 0; }
+body.enfoque .panel { border: 0; border-radius: 0; box-shadow: none; }
+body.enfoque .panel-cabecera { display: none; }
+body.enfoque .marco-terminal { padding: 6px 0 0 9px; }
+body.enfoque .paneles.modo-juntas { grid-auto-rows: 1fr; }
+
+.salir-enfoque {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(193, 154, 91, .35);
+  background: rgba(28, 22, 19, .72);
+  color: #d8cbb6;
+  font-size: 10.5px;
+  backdrop-filter: blur(8px);
+  opacity: .32;
+  transition: opacity .18s;
+}
+.salir-enfoque:hover, .salir-enfoque:focus-visible { opacity: 1; }
+.salir-enfoque svg { width: 13px; height: 13px; }
+.salir-enfoque b {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  color: #a08a73;
+  padding-left: 6px;
+  border-left: 1px solid rgba(193, 154, 91, .25);
+}
+
 /* ───────────────────────── adaptación ───────────────────────── */
 @media (max-width: 1180px) {
   :root { --rail: 86px; }

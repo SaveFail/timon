@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Timón desde el terminal: arranca el servidor si hace falta y abre la cabina
+# como ventana de escritorio (Chrome en modo app, sin Electron).
+#
+#   timon             abre la cabina
+#   timon terminal    abre directo una terminal a pantalla completa
+#   timon estado      servidor, servicio y memoria
+#   timon parar       detiene el servidor
+#   timon logs        sigue el registro
+set -uo pipefail
+
+RAIZ="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+BASE="http://127.0.0.1:${TIMON_PUERTO:-8096}"
+
+vivo() { curl -sf --max-time 1 "$BASE/api/estado" >/dev/null 2>&1; }
+
+arrancar() {
+  vivo && return 0
+  if systemctl --user cat timon.service >/dev/null 2>&1; then
+    systemctl --user start timon.service >/dev/null 2>&1
+  else
+    mkdir -p "$RAIZ/data"
+    nohup python3 "$RAIZ/servidor.py" >>"$RAIZ/data/servidor.log" 2>&1 &
+  fi
+  for _ in $(seq 1 40); do vivo && return 0; sleep 0.2; done
+  echo "Timón no arrancó. Revisa: journalctl --user -u timon -n 40" >&2
+  return 1
+}
+
+abrir_ventana() {
+  local destino="$BASE"
+  [ "${1:-}" = "terminal" ] && destino="$BASE/?enfoque=1"
+  local navegador=""
+  for candidato in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do
+    if command -v "$candidato" >/dev/null 2>&1; then navegador="$candidato"; break; fi
+  done
+  if [ -n "$navegador" ]; then
+    # Perfil compartido a propósito: si Chrome ya está abierto, la ventana reutiliza
+    # el proceso y no duplica la memoria. Para aislarla: TIMON_PERFIL=1 timon
+    local extra=()
+    if [ "${TIMON_PERFIL:-0}" = "1" ]; then
+      mkdir -p "$HOME/.local/share/timon/perfil"
+      extra+=(--user-data-dir="$HOME/.local/share/timon/perfil")
+    fi
+    nohup "$navegador" --app="$destino" --start-maximized --window-size=1280,800 \
+      --no-first-run --disable-features=Translate,MediaRouter \
+      --disable-background-networking "${extra[@]}" >/dev/null 2>&1 &
+  else
+    xdg-open "$destino" >/dev/null 2>&1 &
+  fi
+}
+
+memoria() {
+  local bytes=""
+  if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+    bytes="$(systemctl --user show -p MemoryCurrent --value timon.service 2>/dev/null)"
+  fi
+  if [ -z "$bytes" ] || [ "$bytes" = "[not set]" ]; then
+    local pid
+    pid="$(pgrep -f "$RAIZ/servidor.py" | head -1 || true)"
+    [ -n "$pid" ] && bytes=$(( $(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ') * 1024 ))
+  fi
+  if [ -n "${bytes:-}" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
+    echo "servidor: $((bytes / 1024 / 1024)) MB en RAM"
+  fi
+}
+
+case "${1:-abrir}" in
+  abrir | abrir\ ventana)
+    arrancar || exit 1
+    abrir_ventana cabina
+    echo "Timón abierto en $BASE"
+    ;;
+  terminal | foco | enfoque)
+    arrancar || exit 1
+    abrir_ventana terminal
+    echo "Timón abierto en modo terminal: $BASE/?enfoque=1"
+    ;;
+  estado)
+    if vivo; then echo "servidor: en línea · $BASE"; else echo "servidor: parado"; fi
+    if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+      echo "servicio: activo (systemd --user)"
+    elif systemctl --user cat timon.service >/dev/null 2>&1; then
+      echo "servicio: instalado, parado"
+    else
+      echo "servicio: no instalado"
+    fi
+    memoria
+    ;;
+  parar)
+    if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+      systemctl --user stop timon.service && echo "Timón detenido."
+    elif pkill -f "$RAIZ/servidor.py"; then
+      echo "Timón detenido."
+    else
+      echo "Timón no estaba corriendo."
+    fi
+    ;;
+  logs)
+    if systemctl --user cat timon.service >/dev/null 2>&1; then
+      journalctl --user -u timon -f
+    else
+      tail -f "$RAIZ/data/servidor.log"
+    fi
+    ;;
+  ayuda | --ayuda | -h | help)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+  *)
+    echo "No conozco «$1». Prueba: timon ayuda" >&2
+    exit 1
+    ;;
+esac

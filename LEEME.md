@@ -7,13 +7,22 @@ cd ~/timon
 ./run.sh
 ```
 
-Abre <http://127.0.0.1:8096>. La primera vez verás dos tareas de ejemplo,
-una terminal vacía y el estado de Ollama y OpenCode abajo a la izquierda.
+Abre <http://127.0.0.1:8096>. La primera vez verás una tarea de bienvenida y
+el estado de Ollama y OpenCode abajo a la izquierda.
 
-Para dejarlo siempre encendido:
+Para dejarlo siempre encendido, con lanzador y el comando `timon`:
 
 ```bash
 ./instalar.sh
+```
+
+Desde entonces, en cualquier terminal:
+
+```bash
+timon            # abre la cabina
+timon terminal   # terminal a pantalla completa
+timon estado     # servicio y memoria
+timon parar      # lo detiene
 ```
 
 Crea el servicio de usuario `timon.service` (arranca con la sesión y se
@@ -32,6 +41,9 @@ Para la red local: `./run.sh --host 0.0.0.0`, y desde el móvil
   rejilla. La elección se recuerda.
 - **Compartir** copia el enlace `/ver/<id>`: se abre en otra ventana o en el
   móvil y se ve en vivo, en solo lectura.
+- **Enfocar** (o `Ctrl+Shift+F`) quita rail, cabecera, pestañas y título: la
+  terminal ocupa la ventana entera. Se sale con el botón flotante o el mismo
+  atajo.
 - Arrastrar el foco a una pestaña y escribir funciona como en cualquier
   terminal. `Ctrl+Shift+C` / `Ctrl+Shift+V` siguen siendo los del navegador.
 

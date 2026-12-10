@@ -27,6 +27,7 @@
   <symbol id="i-refrescar" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-buscar" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-lapiz" viewBox="0 0 24 24"><path d="m5 19 1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18l-4 1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-expandir" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-reloj" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 </svg>
@@ -138,6 +139,9 @@
             <button data-modo="separadas" class="activo">Separadas</button>
             <button data-modo="juntas">Juntas</button>
           </div>
+          <button class="boton-suave" id="btn-enfoque" title="Terminal a pantalla completa (Ctrl+Shift+F)">
+            <svg><use href="#i-expandir"/></svg><span>Enfocar</span>
+          </button>
           <button class="boton-suave" id="btn-compartir" title="Copiar enlace de la terminal activa">
             <svg><use href="#i-compartir"/></svg><span>Compartir</span>
           </button>
@@ -279,6 +283,12 @@
     </div>
   </form>
 </dialog>
+
+<button class="salir-enfoque oculto" id="salir-enfoque" title="Salir de pantalla completa">
+  <svg><use href="#i-cerrar"/></svg>
+  <span id="enfoque-nombre">Terminal</span>
+  <b>Ctrl+Shift+F</b>
+</button>
 
 <div class="avisos" id="avisos" aria-live="polite"></div>
 
