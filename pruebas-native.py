@@ -15,9 +15,11 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 fallos = 0
+pruebas = 0
 
 def comprobar(nombre, obtenido, esperado):
-    global fallos
+    global fallos, pruebas
+    pruebas += 1
     if obtenido == esperado:
         print(f"  ok   {nombre}")
     else:
@@ -29,6 +31,11 @@ comprobar("corrige miles", mod.corregir_dictado("11.709,88 Bs"), "11.709,88 Bs")
 comprobar("respeta correos", mod.corregir_dictado("escribe a carlos@timon.com"), "Escribe a carlos@timon.com")
 comprobar("corrige marcas", mod.corregir_dictado("abre timon y opencode"), "Abre Timón y OpenCode")
 comprobar("espacia comas", mod.corregir_dictado("hola,que tal"), "Hola, que tal")
+comprobar("dictado terminal sin retoques",
+          mod.corregir_dictado_terminal("printf hola > /tmp/opencode/x.txt"),
+          "printf hola > /tmp/opencode/x.txt")
+comprobar("dictado terminal limpia espacios",
+          mod.corregir_dictado_terminal("  git   status  "), "git status")
 
 comprobar("detecta pregunta", mod.extraer_decision("¿Quieres que lo haga?")[0], "¿Quieres que lo haga?")
 comprobar("sin pregunta", mod.extraer_decision("Todo listo"), None)
@@ -66,5 +73,5 @@ try:
 except ValueError:
     comprobar("rechaza título vacío", "ValueError", "ValueError")
 
-print(f"\n  {19 - fallos} pasan · {fallos} fallan")
+print(f"\n  {pruebas - fallos} pasan · {fallos} fallan")
 sys.exit(1 if fallos else 0)

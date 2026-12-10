@@ -274,6 +274,17 @@ def corregir_dictado(texto: str) -> str:
     return s
 
 
+def corregir_dictado_terminal(texto: str) -> str:
+    """Para la barra de la terminal: solo limpia espacios.
+
+    Sin mayúsculas forzadas, sin «marcas» y sin tocar puntuación: un dictado
+    puede ser un comando o una ruta y cualquier retoque lo rompe.
+    """
+    s = str(texto or "").strip()
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s
+
+
 def _accion_valida(datos) -> bool:
     if not isinstance(datos, dict):
         return False
@@ -2966,11 +2977,14 @@ class Ventana(Gtk.ApplicationWindow):
         GLib.idle_add(self._insertar_dictado, texto)
 
     def _insertar_dictado(self, texto: str):
-        texto = corregir_dictado(texto)
+        objetivo = self.ultimo_editable
+        if objetivo is not None and objetivo is getattr(self, "term_entrada", None):
+            texto = corregir_dictado_terminal(texto)
+        else:
+            texto = corregir_dictado(texto)
         if not texto:
             self.avisar("No se entendió nada en la grabación.", malo=True)
             return False
-        objetivo = self.ultimo_editable
         if isinstance(objetivo, Gtk.Entry):
             posicion = objetivo.get_position()
             objetivo.insert_text(texto, posicion)
