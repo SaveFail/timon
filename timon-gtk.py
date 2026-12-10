@@ -41,6 +41,7 @@ CASA = Path.home()
 OLLAMA = os.environ.get("TIMON_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
 OPENCODE = os.environ.get("TIMON_OPENCODE", "http://127.0.0.1:49374").rstrip("/")
 OPENCODE_CONFIG = CASA / ".config/opencode/service.json"
+OPENCODE_DB = CASA / ".local/share/opencode/opencode.db"
 OPENCODE_BIN = CASA / ".opencode/bin/opencode"
 WHISPER = Path(os.environ.get(
     "TIMON_WHISPER", str(CASA / ".local/bin/whisper-ctranslate2")))
@@ -387,6 +388,26 @@ def sesiones_opencode() -> tuple[bool, list[dict], str]:
     return True, sesiones, ""
 
 
+def todos_opencode() -> dict[str, list[dict]]:
+    import sqlite3
+    if not OPENCODE_DB.exists():
+        return {}
+    try:
+        conexion = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True)
+        filas = conexion.execute(
+            "select session_id, content, status, position from todo "
+            "order by session_id, position").fetchall()
+        conexion.close()
+    except Exception:
+        return {}
+    mapa: dict[str, list[dict]] = {}
+    for session_id, content, status, position in filas:
+        mapa.setdefault(session_id, []).append({
+            "texto": content, "estado": status, "posicion": position,
+        })
+    return mapa
+
+
 def relativo(segundos: float) -> str:
     if not segundos:
         return ""
@@ -452,6 +473,7 @@ class Ventana(Gtk.ApplicationWindow):
         self.sesion_inicio = time.time()
         self.tareas = leer_tareas()
         self.terminales: list[dict] = []
+        self.sesiones: list[dict] = []
         self.paneles_split: list[dict] = []
         self.paned: Gtk.Paned | None = None
         self._dialogo_personalizar = None
@@ -471,6 +493,7 @@ class Ventana(Gtk.ApplicationWindow):
         self._notif_arrastre = None
         self._construir()
         self.connect("key-press-event", self._tecla)
+        self.connect("size-allocate", lambda *_: self._ajustar_rail_tareas())
         self.connect("destroy", lambda *_: self._parar_grabacion(silencioso=True))
         demo = os.environ.get("TIMON_DEMO_TERM")
         if demo:
@@ -482,6 +505,8 @@ class Ventana(Gtk.ApplicationWindow):
         GLib.timeout_add_seconds(5, self._refrescar_notificacion)
         self.recargar_tareas()
         self.cargar_modelos()
+        self.cargar_sesiones()
+        GLib.timeout_add_seconds(30, self._refrescar_sesiones)
         self.aplicar_config()
         if self.cfg.get("dividida"):
             self.alternar_dividida(True)
@@ -551,6 +576,31 @@ class Ventana(Gtk.ApplicationWindow):
         self._nav("tareas", "Tareas", "view-list-symbolic")
         self._nav("ia", "IA local", "applications-science-symbolic")
         self._nav("opencode", "OpenCode", "system-run-symbolic")
+
+        self.rail_opencode = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        con_estilo(self.rail_opencode, "rail-opencode")
+        self.rail_opencode.set_margin_start(22)
+        self.rail_opencode.set_margin_end(10)
+        self.rail_opencode.set_margin_top(4)
+        cabecera_oc = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        titulo_oc = etiqueta("TAREAS OPENCODE", "rail-sub")
+        cabecera_oc.pack_start(titulo_oc, True, True, 0)
+        refrescar_oc = Gtk.Button(label="↻")
+        con_estilo(refrescar_oc, "rail-sub-refresh")
+        refrescar_oc.set_tooltip_text("Recargar tareas de OpenCode")
+        refrescar_oc.connect("clicked", lambda *_: self.cargar_sesiones())
+        cabecera_oc.pack_end(refrescar_oc, False, False, 0)
+        self.rail_opencode.pack_start(cabecera_oc, False, False, 0)
+        self.rail_opencode_lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.rail_opencode.pack_start(self.rail_opencode_lista, False, False, 0)
+        ver_todas = Gtk.Button(label="Ver todas")
+        con_estilo(ver_todas, "rail-ver")
+        ver_todas.connect("clicked", lambda *_: self.ir("opencode"))
+        self.rail_opencode.pack_start(ver_todas, False, False, 0)
+        self.rail_opencode.set_no_show_all(True)
+        self.rail_opencode.hide()
+        self.rail.pack_start(self.rail_opencode, False, False, 0)
+        self._rail_tareas = False
 
         relleno = Gtk.Box()
         self.rail.pack_start(relleno, True, True, 0)
@@ -957,6 +1007,12 @@ class Ventana(Gtk.ApplicationWindow):
         .accion-detalle {{ color: {c['texto']}; }}
         .decision {{ background-color: {c['vino']}; border-color: {c['acento']}; }}
         .split-cab {{ background-color: {c['superficie']}; border-color: {c['borde']}; }}
+        .rail-opencode {{ border-color: {c['borde']}; }}
+        .rail-sub, .rail-sub-refresh, .rail-ver {{ color: {c['tenue']}; }}
+        .rail-tarea {{ background-color: transparent; border-color: transparent; color: {c['texto']}; }}
+        .rail-tarea:hover {{ background-color: {c['boton']}; }}
+        .chip-tarea {{ color: {c['acento']}; border-color: {c['acento']}; }}
+        .chip-tenue {{ color: {c['tenue']}; border-color: {c['borde']}; }}
         """
 
     def _aplicar_css(self):
@@ -1001,6 +1057,7 @@ class Ventana(Gtk.ApplicationWindow):
                     pass
         self.queue_draw()
         self._colocar_notificacion()
+        self._ajustar_rail_tareas()
 
     def alternar_rail(self, estado: bool | None = None):
         visible = (not self.rail.get_visible()) if estado is None else bool(estado)
@@ -1008,6 +1065,7 @@ class Ventana(Gtk.ApplicationWindow):
         guardar_config(self.cfg)
         self.rail.set_visible(visible and not self.completo)
         self._colocar_notificacion()
+        self._ajustar_rail_tareas()
         if visible:
             self.bt_rail.get_style_context().add_class("activo")
         else:
@@ -2186,7 +2244,7 @@ class Ventana(Gtk.ApplicationWindow):
         caja.set_margin_top(16)
         caja.set_margin_bottom(16)
         barra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        barra.pack_start(etiqueta("Sesiones de OpenCode", "resumen"), True, True, 0)
+        barra.pack_start(etiqueta("Tareas de OpenCode", "resumen"), True, True, 0)
         refrescar = icono_boton("view-refresh-symbolic", "Recargar sesiones")
         refrescar.connect("clicked", lambda *_: self.cargar_sesiones())
         barra.pack_end(refrescar, False, False, 0)
@@ -2205,42 +2263,118 @@ class Ventana(Gtk.ApplicationWindow):
         caja.pack_start(scroll, True, True, 0)
         return caja
 
+    def _refrescar_sesiones(self):
+        self.cargar_sesiones()
+        return True
+
     def cargar_sesiones(self):
         if not hasattr(self, "lista_sesiones"):
             return
-        self.opencode_estado.set_text("Leyendo sesiones…")
+        self.opencode_estado.set_text("Leyendo tareas de OpenCode…")
 
         def trabajo():
             ok, sesiones, error = sesiones_opencode()
-            GLib.idle_add(self._pintar_sesiones, ok, sesiones, error)
+            todos = todos_opencode()
+            GLib.idle_add(self._pintar_sesiones, ok, sesiones, error, todos)
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _pintar_sesiones(self, ok, sesiones, error):
+    def _ajustar_rail_tareas(self):
+        if not hasattr(self, "rail_opencode"):
+            return
+        visible = (self._rail_tareas and self.get_allocated_width() >= 1180
+                   and self.rail.get_visible())
+        if visible:
+            self.rail_opencode.show_all()
+        else:
+            self.rail_opencode.hide()
+
+    def _pintar_rail_tareas(self, sesiones, todos):
+        for hijo in self.rail_opencode_lista.get_children():
+            hijo.destroy()
+        self._rail_tareas = bool(sesiones)
+        if not sesiones:
+            self._ajustar_rail_tareas()
+            return
+        ordenadas = sorted(sesiones, key=lambda s: (not s.get("ocupada"), -(s.get("actualizada") or 0)))
+        for sesion in ordenadas[:4]:
+            fila = Gtk.Button()
+            fila.set_relief(Gtk.ReliefStyle.NONE)
+            con_estilo(fila, "rail-tarea")
+            caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            punto = Gtk.Label()
+            color = self.cfg["acento"] if sesion.get("ocupada") else "#9dc08b"
+            punto.set_markup(f"<span foreground='{color}' size='small'>"
+                             f"{'●' if sesion.get('ocupada') else '✓'}</span>")
+            caja.pack_start(punto, False, False, 0)
+            texto = Gtk.Label(label=sesion["titulo"])
+            texto.set_xalign(0)
+            texto.set_ellipsize(Pango.EllipsizeMode.END)
+            texto.set_max_width_chars(18)
+            caja.pack_start(texto, True, True, 0)
+            lista_todos = (todos or {}).get(sesion["id"], [])
+            if lista_todos:
+                hechos = sum(1 for t in lista_todos if t["estado"] == "completed")
+                prog = Gtk.Label()
+                prog.set_markup(f"<span foreground='{self.cfg['tenue']}' size='small'>"
+                                f"{hechos}/{len(lista_todos)}</span>")
+                caja.pack_end(prog, False, False, 0)
+            fila.add(caja)
+            fila.set_tooltip_text(
+                f"{sesion['titulo']}\n{sesion.get('carpeta', '')}\n"
+                f"{'en curso' if sesion.get('ocupada') else 'terminada'} · "
+                f"{relativo(sesion.get('actualizada', 0))}\nClic para abrir la sesión")
+            fila.connect("clicked", lambda _b, s=sesion: self._abrir_terminal_opencode(s))
+            self.rail_opencode_lista.pack_start(fila, False, False, 0)
+        self.rail_opencode_lista.show_all()
+        self._ajustar_rail_tareas()
+
+    def _pintar_sesiones(self, ok, sesiones, error, todos=None):
         for hijo in self.lista_sesiones.get_children():
             hijo.destroy()
         if not ok:
             self.opencode_estado.set_text(error)
+            self._rail_tareas = False
+            self._ajustar_rail_tareas()
             return False
-        self.opencode_estado.set_text(f"{len(sesiones)} sesiones")
+        todos = todos or {}
+        self.sesiones = sesiones
+        self.opencode_estado.set_text(f"{len(sesiones)} tareas/procesos")
         for sesion in sesiones:
             fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             con_estilo(fila, "tarjeta")
             cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            linea = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             titulo = Gtk.Label()
             titulo.set_xalign(0)
             titulo.set_line_wrap(True)
+            titulo.set_hexpand(True)
             titulo.set_markup(f"<span weight='500'>{escapar(sesion['titulo'])}</span>")
-            cuerpo.pack_start(titulo, False, False, 0)
+            linea.pack_start(titulo, True, True, 0)
+            estado = Gtk.Label(label="EN CURSO" if sesion.get("ocupada") else "TERMINADA")
+            con_estilo(estado, "chip-tarea" if sesion.get("ocupada") else "chip-tenue")
+            linea.pack_end(estado, False, False, 0)
+            cuerpo.pack_start(linea, False, False, 0)
             carpeta = (sesion.get("carpeta") or "").replace(str(CASA), "~")
             meta = etiqueta(f"{carpeta}   ·   {relativo(sesion.get('actualizada', 0))}"
-                            + ("   ·   trabajando" if sesion.get("ocupada") else ""), "nota")
+                            + (f"   ·   {sesion['modelo']}" if sesion.get("modelo") else ""), "nota")
             cuerpo.pack_start(meta, False, False, 0)
+            lista_todos = todos.get(sesion["id"], [])
+            if lista_todos:
+                hechos = sum(1 for t in lista_todos if t["estado"] == "completed")
+                actual = next((t["texto"] for t in lista_todos
+                               if t["estado"] != "completed"), None)
+                texto_tareas = f"Tareas {hechos}/{len(lista_todos)}"
+                if actual:
+                    texto_tareas += f" · siguiente: {actual[:60]}"
+                tareas_lbl = etiqueta(texto_tareas, "nota")
+                cuerpo.pack_start(tareas_lbl, False, False, 0)
             fila.pack_start(cuerpo, True, True, 0)
             abrir = Gtk.Button(label="Abrir")
             abrir.connect("clicked", lambda _b, s=sesion: self._abrir_terminal_opencode(s))
             fila.pack_end(abrir, False, False, 0)
             self.lista_sesiones.pack_start(fila, False, False, 0)
         self.lista_sesiones.show_all()
+        self._pintar_rail_tareas(sesiones, todos)
         return False
 
     def _abrir_terminal_opencode(self, sesion: dict | None):

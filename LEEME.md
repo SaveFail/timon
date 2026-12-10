@@ -90,6 +90,12 @@ para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 - **Abrir** crea una pestaña con `opencode --session` en la carpeta de la sesión.
 - El modelo local aparece como `ollama/huihui_ai/deepseek-r1-abliterated:14b`;
   **Continuar → OpenCode** de un proceso lo usa.
+- Las **tareas y procesos de OpenCode** aparecen en la barra lateral, debajo de
+  OpenCode, y en esta vista como tareas con estado **EN CURSO** / **TERMINADA**.
+  Las terminadas llevan ✓; las activas, punto de latón. Cada una abre su sesión.
+- En el CLI de OpenCode la barra lateral está oculta y las pestañas de sesión
+  desactivadas (`cli.json` → `tabs.mode: off`), así que la lista se ve solo en
+  Timón. Para volver atrás, `tabs.mode: auto`.
 - **Nueva sesión** abre `opencode` en tu carpeta personal.
 
 ## 8. Dictado

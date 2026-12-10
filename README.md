@@ -137,6 +137,23 @@ con este formato:
   "vista": "ia", "origen": "externo"}]
 ```
 
+## Tareas de OpenCode en Timón
+
+Las sesiones/procesos de OpenCode aparecen ahora **debajo de OpenCode en la barra
+lateral** de Timón («TAREAS OPENCODE»): las que están trabajando con punto de
+latón y las terminadas con ✓. Cada fila abre la sesión; si la sesión tiene tareas
+registradas (`todowrite`), muestra su progreso.
+
+La vista **OpenCode** pasa a llamarse **Tareas de OpenCode**: cada fila lleva su
+estado (**EN CURSO** / **TERMINADA**), la carpeta, el modelo y las tareas que
+tenga, con el botón Abrir.
+
+Para que esa lista no se duplique en el CLI, `~/.config/opencode/cli.json` queda
+con la barra lateral oculta y las **pestañas de sesión desactivadas**
+(`"tabs": {"mode": "off"}`). Así los procesos viven solo en Timón. Si algún día
+quieres recuperar las pestañas del CLI, pon `"mode": "auto"` (hay una copia del
+archivo anterior al lado, `cli.json.bak-timon-*`).
+
 ## IA local: DeepSeek sin censura y modo tareas
 
 En Ollama está instalado **`huihui_ai/deepseek-r1-abliterated:14b`**, una versión

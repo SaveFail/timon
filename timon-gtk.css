@@ -288,3 +288,33 @@ button.continuar {
 .accion-titulo { font-size: 9px; letter-spacing: 1.2px; }
 .accion-detalle { font-family: "JetBrains Mono"; font-size: 10.5px; color: #e6d9c5; }
 .accion-detalle text { background-color: transparent; }
+
+.rail-opencode { border-top: 1px solid rgba(241, 231, 215, .08); padding-top: 6px; }
+.rail-sub { color: #a08a73; font-size: 8px; letter-spacing: 1.3px; }
+.rail-sub-refresh {
+  background: transparent; border: none; box-shadow: none;
+  color: #a08a73; font-size: 11px; padding: 0 2px; min-width: 14px; min-height: 14px;
+}
+.rail-sub-refresh:hover { color: #f2e9db; background: rgba(255, 255, 255, .06); }
+.rail-tarea {
+  background: transparent; border: none; box-shadow: none;
+  color: #f2e9db; padding: 2px 3px; border-radius: 6px;
+}
+.rail-tarea:hover { background: rgba(241, 231, 215, .07); }
+.rail-ver {
+  background: transparent; border: none; box-shadow: none;
+  color: #d3ad72; font-size: 9px; padding: 1px 3px;
+}
+.rail-ver:hover { color: #f2e9db; }
+.chip-tarea {
+  background: rgba(211, 173, 114, .16);
+  border: 1px solid rgba(211, 173, 114, .35);
+  border-radius: 5px; color: #d3ad72;
+  font-size: 8px; letter-spacing: .8px; padding: 2px 5px;
+}
+.chip-tenue {
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid #3b2e25;
+  border-radius: 5px; color: #ab9986;
+  font-size: 8px; letter-spacing: .8px; padding: 2px 5px;
+}
