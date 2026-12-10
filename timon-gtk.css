@@ -105,9 +105,9 @@ notebook tab label { padding: 0 2px; }
   padding: 2px 6px;
 }
 .tarjeta {
-  background: #241c17;
-  border: 1px solid #33261f;
-  border-radius: 12px;
+  background: #27201b;
+  border: 1px solid #3b2e25;
+  border-radius: 14px;
   padding: 12px 14px;
 }
 .tarjeta:hover { border-color: #4a382d; }
@@ -120,8 +120,8 @@ notebook tab label { padding: 0 2px; }
 button {
   background: #2a211c;
   border: 1px solid #3a2b22;
-  border-radius: 8px;
-  color: #efe3d0;
+  border-radius: 9px;
+  color: #f2e9db;
   padding: 6px 11px;
   box-shadow: none;
 }
@@ -218,9 +218,9 @@ dialog .title { color: #f4ead8; }
 
 /* Notificación de tareas y decisiones */
 .notificacion {
-  background-color: rgba(28, 22, 19, .94);
+  background-color: rgba(31, 25, 21, .95);
   border: 1px solid #4a382d;
-  border-radius: 11px;
+  border-radius: 13px;
   padding: 9px 10px 8px;
   box-shadow: 0 18px 36px -18px #000;
 }
@@ -256,3 +256,14 @@ headerbar button.activo {
   color: #e2c48d;
   border-radius: 7px;
 }
+
+button.continuar {
+  font-size: 10.5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+.siguiente { font-size: 10px; }
+.notif-siguiente { font-size: 9px; }
+.notif-avanzar { padding: 2px 7px; font-size: 9px; }
+.tarjeta { box-shadow: 0 10px 22px -22px #000; }

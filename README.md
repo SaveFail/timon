@@ -20,8 +20,11 @@ navegador, sin Electron y sin servidores de por medio.
 - **Pantalla completa** con `F11` o `Ctrl+Shift+F`: desaparecen el rail, la
   cabecera, las pestañas y el título; queda la terminal sola. Se sale con el
   botón flotante o el mismo atajo.
-- **Tareas** con pasos, proyecto, nota y progreso. Se tachan al cerrarlas, las
-  hechas se pueden mostrar u ocultar y todo se guarda en `data/tareas.json`.
+- **Tareas por procesos**: pasos, proyecto, nota y progreso. El botón
+  **Continuar** completa el paso actual y abre el chat elegido con el siguiente
+  paso y una petición de recomendaciones. En los detalles de la tarea se elige
+  **IA** (recomendar), **OpenCode** (ejecutar cambios) o **Terminal** (copiar el
+  prompt). Se tachan al cerrarlas y todo se guarda en `data/tareas.json`.
 - **OpenCode**: lista las conversaciones del servidor local y las abre en una
   pestaña con `opencode --session`.
 - **IA local**: chat con los modelos de Ollama, en streaming. Las respuestas con
@@ -112,9 +115,11 @@ No hay que reiniciar.
 
 ## Aviso de tareas y decisiones
 
-Abajo a la izquierda aparece un aviso pequeño con las tareas abiertas (las que
-están en curso con punto de latón) y las recién terminadas. Las terminadas
-desaparecen a los **30 segundos**; los datos siguen en Tareas.
+Abajo a la izquierda aparece el aviso de la **sesión activa**, desde que abres la
+app: «SESIÓN HH:MM · n procesos». Muestra los procesos abiertos (en curso con
+punto de latón), el **siguiente paso** de cada uno y un botón **▶ Continuar** que
+avanza y abre el chat correspondiente. Los procesos terminados se quedan 30
+segundos y desaparecen; los pendientes siguen hasta que se cierren.
 
 Cuando la IA termina con una pregunta, la pregunta aparece en ese aviso con
 botones (Sí/No o las opciones que haya dado). Al pulsar una, la respuesta se

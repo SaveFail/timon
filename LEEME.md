@@ -54,14 +54,18 @@ Los cambios se aplican al momento y se guardan en `data/config.json`.
 - Escribe y pulsa Enter, o el botón **Añadir**.
 - El círculo de la izquierda la marca como hecha; se tacha y pasa a «cerradas».
 - **Ver hechas** muestra también las tareas terminadas.
-- El lápiz abre los detalles: título, proyecto, nota y pasos.
+- El lápiz abre los detalles: título, proyecto, nota, pasos y **Continuar en**
+  (IA, OpenCode o Terminal).
+- **Continuar** completa el paso actual, marca el proceso en curso y abre el chat
+  elegido con el siguiente paso y una petición de recomendaciones.
 - Los pasos se marcan desde la propia tarjeta; el progreso se actualiza solo.
 - Todo se guarda en `data/tareas.json`.
 
-Abajo a la izquierda hay un **aviso de tareas**: las abiertas permanecen, las
-terminadas desaparecen a los 30 segundos. Si la IA termina con una pregunta,
-aparece ahí con botones para responder en el momento; **Abrir** lleva a la
-pantalla de la IA con la pregunta preparada.
+Abajo a la izquierda hay un **aviso de la sesión activa** («SESIÓN HH:MM · n
+procesos») con las tareas abiertas, el siguiente paso de cada proceso y un botón
+▶ para continuar. Las terminadas desaparecen a los 30 segundos; las pendientes
+siguen hasta cerrarse. Si la IA termina con una pregunta, aparece ahí con botones
+para responder en el momento; **Abrir** lleva a la pantalla correspondiente.
 
 ## 6. IA local
 

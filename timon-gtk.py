@@ -54,13 +54,13 @@ SISTEMA_IA = (
 
 CONFIG = DATOS / "config.json"
 CFG_DEFECTO = {
-    "fondo": "#1b1512", "superficie": "#241c17", "borde": "#33261f",
-    "texto": "#efe3d0", "tenue": "#a08a73", "acento": "#c19a5b",
-    "vino": "#500000", "boton": "#2a211c",
-    "terminal_fondo": "#17110e", "terminal_texto": "#e8ddc9",
-    "fuente_ui": "Poppins", "tam_ui": 13,
-    "fuente_term": "JetBrains Mono", "tam_term": 11,
-    "densidad": "normal", "sidebar": 214, "sidebar_visible": True,
+    "fondo": "#1d1815", "superficie": "#27201b", "borde": "#3b2e25",
+    "texto": "#f2e9db", "tenue": "#ab9986", "acento": "#d3ad72",
+    "vino": "#4a0b0e", "boton": "#2e2620",
+    "terminal_fondo": "#171310", "terminal_texto": "#e9dfcf",
+    "fuente_ui": "Poppins", "tam_ui": 14,
+    "fuente_term": "JetBrains Mono", "tam_term": 12,
+    "densidad": "normal", "sidebar": 230, "sidebar_visible": True,
     "sidebar_lado": "izquierda",
     "dividida": False, "dividida_vertical": False,
     "imagen_rail": "", "paleta": "timon",
@@ -217,6 +217,9 @@ def normalizar_tarea(datos: dict, base: dict | None = None) -> dict:
                     pasos.append({"texto": texto, "hecho": bool(paso.get("hecho"))})
         t["pasos"] = pasos[:60]
     t.setdefault("pasos", [])
+    if "continuar_en" in datos and datos["continuar_en"] in {"ia", "opencode", "terminal"}:
+        t["continuar_en"] = datos["continuar_en"]
+    t.setdefault("continuar_en", "ia")
     if "estado" in datos and datos["estado"] in {"pendiente", "curso", "hecha"}:
         if datos["estado"] == "hecha" and t.get("estado") != "hecha":
             t["hecha_en"] = ahora()
@@ -397,6 +400,7 @@ class Ventana(Gtk.ApplicationWindow):
             except Exception:
                 pass
         self.cfg = cargar_config()
+        self.sesion_inicio = time.time()
         self.tareas = leer_tareas()
         self.terminales: list[dict] = []
         self.paneles_split: list[dict] = []
@@ -697,6 +701,7 @@ class Ventana(Gtk.ApplicationWindow):
         orientacion = (Gtk.Orientation.VERTICAL if self.cfg.get("dividida_vertical")
                        else Gtk.Orientation.HORIZONTAL)
         self.paned = Gtk.Paned.new(orientacion)
+        self.stack_terminal.add_named(self.paned, "dividida")
         for indice in range(2):
             caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -709,16 +714,19 @@ class Ventana(Gtk.ApplicationWindow):
             cab.pack_start(etiqueta, False, False, 0)
             con_estilo(cab, "split-cab")
             term = self._crear_vte(str(CASA), [os.environ.get("SHELL") or "/bin/bash"])
-            if term is None:
-                return
             caja.pack_start(cab, False, False, 0)
-            caja.pack_start(term, True, True, 0)
+            if term is None:
+                caja.pack_start(etiqueta("No pude abrir esta terminal.", "nota"), True, True, 0)
+            else:
+                caja.pack_start(term, True, True, 0)
             if indice == 0:
                 self.paned.pack1(caja, True, False)
             else:
                 self.paned.pack2(caja, True, False)
-            self.paneles_split.append({"caja": caja, "cab": cab, "term": term, "etiqueta": etiqueta})
-        self.stack_terminal.add_named(self.paned, "dividida")
+            if term is not None:
+                self.paneles_split.append({"caja": caja, "cab": cab, "term": term, "etiqueta": etiqueta})
+        self.paned.show_all()
+        self._refrescar_cabeceras_split()
 
     def alternar_dividida(self, estado: bool | None = None):
         nuevo = (self.stack_terminal.get_visible_child_name() != "dividida") if estado is None else bool(estado)
@@ -827,6 +835,9 @@ class Ventana(Gtk.ApplicationWindow):
         .chip {{ color: {c['acento']}; border-color: {c['acento']};
                  background-color: rgba(193, 154, 91, .12); }}
         .resumen, .tarea-titulo {{ color: {c['texto']}; }}
+        button.continuar {{ background-color: {c['acento']}; border-color: {c['acento']};
+                            color: {c['fondo']}; }}
+        .siguiente, .notif-siguiente {{ color: {c['tenue']}; }}
         .resumen {{ font-size: {int(c['tam_ui']) + 1}px; }}
         .tarea-titulo {{ font-size: {int(c['tam_ui'])}px; }}
         .nota, .contador {{ font-size: {max(9, int(c['tam_ui']) - 1)}px; }}
@@ -1029,7 +1040,7 @@ class Ventana(Gtk.ApplicationWindow):
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
-        self.lista_tareas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.lista_tareas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         scroll.add(self.lista_tareas)
         caja.pack_start(scroll, True, True, 0)
 
@@ -1106,6 +1117,11 @@ class Ventana(Gtk.ApplicationWindow):
             chip.set_valign(Gtk.Align.START)
             linea.pack_end(chip, False, False, 0)
         if tarea.get("estado") != "hecha":
+            continuar = Gtk.Button(label="Continuar")
+            con_estilo(continuar, "continuar")
+            continuar.set_tooltip_text("Avanzar el proceso y abrir el chat")
+            continuar.connect("clicked", lambda *_: GLib.idle_add(self.continuar_tarea, tarea))
+            linea.pack_end(continuar, False, False, 0)
             en_curso = tarea.get("estado") == "curso"
             boton_curso = icono_boton(
                 "media-playback-pause-symbolic" if en_curso else "media-playback-start-symbolic",
@@ -1154,6 +1170,11 @@ class Ventana(Gtk.ApplicationWindow):
             contador = etiqueta(f"{hechos}/{len(pasos)}", "contador")
             linea_pasos.pack_end(contador, False, False, 0)
             cuerpo.pack_start(linea_pasos, False, False, 0)
+            siguiente = self._siguiente_paso(tarea)
+            if tarea.get("estado") != "hecha":
+                texto_siguiente = (f"Siguiente · {siguiente}" if siguiente
+                                   else "Proceso listo para cerrar")
+                cuerpo.pack_start(etiqueta(texto_siguiente, "siguiente"), False, False, 0)
         fila.pack_start(cuerpo, True, True, 0)
         return fila
 
@@ -1176,9 +1197,10 @@ class Ventana(Gtk.ApplicationWindow):
             return True
         self.notif.show()
         cfg = self.cfg
+        hora = time.strftime("%H:%M", time.localtime(self.sesion_inicio))
         self.notif_titulo.set_markup(
-            f"<span foreground='{cfg['acento']}'>TAREAS</span>"
-            f"<span foreground='{cfg['tenue']}'>  {len(abiertas)} abierta"
+            f"<span foreground='{cfg['acento']}'>SESIÓN {hora}</span>"
+            f"<span foreground='{cfg['tenue']}'>  ·  {len(abiertas)} proceso"
             f"{'s' if len(abiertas) != 1 else ''}</span>")
 
         if decisiones:
@@ -1206,32 +1228,52 @@ class Ventana(Gtk.ApplicationWindow):
             caja.pack_start(fila, False, False, 0)
             self.notif_cuerpo.pack_start(caja, False, False, 0)
 
-        for tarea in abiertas[:4]:
-            boton = Gtk.Button()
-            boton.set_relief(Gtk.ReliefStyle.NONE)
-            con_estilo(boton, "notif-fila")
-            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            punto = Gtk.Label(label="●")
+        for tarea in abiertas[:3]:
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            contenido = Gtk.Button()
+            contenido.set_relief(Gtk.ReliefStyle.NONE)
+            con_estilo(contenido, "notif-fila")
+            cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            primera = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            punto = Gtk.Label()
             color = cfg["acento"] if tarea.get("estado") == "curso" else cfg["tenue"]
             punto.set_markup(f"<span foreground='{color}' size='small'>●</span>")
-            fila.pack_start(punto, False, False, 0)
+            primera.pack_start(punto, False, False, 0)
             texto = Gtk.Label(label=tarea.get("titulo", ""))
             texto.set_xalign(0)
             texto.set_ellipsize(Pango.EllipsizeMode.END)
-            texto.set_max_width_chars(28)
-            fila.pack_start(texto, True, True, 0)
+            texto.set_max_width_chars(26)
+            primera.pack_start(texto, True, True, 0)
             pasos = tarea.get("pasos") or []
             if pasos:
                 hechos = sum(1 for p in pasos if p.get("hecho"))
-                contador = Gtk.Label(label=f"{hechos}/{len(pasos)}")
+                contador = Gtk.Label()
                 contador.set_markup(f"<span foreground='{cfg['tenue']}' size='small'>{hechos}/{len(pasos)}</span>")
-                fila.pack_end(contador, False, False, 0)
-            boton.add(fila)
-            boton.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
-            self.notif_cuerpo.pack_start(boton, False, False, 0)
+                primera.pack_end(contador, False, False, 0)
+            cuerpo.pack_start(primera, False, False, 0)
+            siguiente = self._siguiente_paso(tarea)
+            if pasos:
+                recomendacion = f"Siguiente · {siguiente}" if siguiente else "Proceso listo para cerrar"
+            else:
+                recomendacion = "Sin pasos · Continuar abre el chat"
+            etiqueta_rec = Gtk.Label(label=recomendacion)
+            etiqueta_rec.set_xalign(0)
+            etiqueta_rec.set_ellipsize(Pango.EllipsizeMode.END)
+            etiqueta_rec.set_max_width_chars(30)
+            con_estilo(etiqueta_rec, "notif-siguiente")
+            cuerpo.pack_start(etiqueta_rec, False, False, 0)
+            contenido.add(cuerpo)
+            contenido.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
+            fila.pack_start(contenido, True, True, 0)
+            avanzar = Gtk.Button(label="▶")
+            avanzar.set_tooltip_text("Continuar este proceso")
+            con_estilo(avanzar, "notif-opcion", "notif-avanzar")
+            avanzar.connect("clicked", lambda _b, t=tarea: GLib.idle_add(self.continuar_tarea, t))
+            fila.pack_end(avanzar, False, False, 0)
+            self.notif_cuerpo.pack_start(fila, False, False, 0)
 
-        if len(abiertas) > 4:
-            mas = Gtk.Button(label=f"Ver las {len(abiertas)} abiertas")
+        if len(abiertas) > 3:
+            mas = Gtk.Button(label=f"Ver los {len(abiertas)} procesos")
             con_estilo(mas, "notif-opcion")
             mas.connect("clicked", lambda *_: GLib.idle_add(self.ir, "tareas"))
             self.notif_cuerpo.pack_start(mas, False, False, 0)
@@ -1305,6 +1347,85 @@ class Ventana(Gtk.ApplicationWindow):
         except (IndexError, KeyError):
             pass
 
+    def _siguiente_paso(self, tarea: dict):
+        for paso in tarea.get("pasos") or []:
+            if not paso.get("hecho"):
+                return paso.get("texto")
+        return None
+
+    def _prompt_proceso(self, tarea: dict, completado: str | None, siguiente: str | None) -> str:
+        partes = [f"Proceso: {tarea.get('titulo', '')}"]
+        if tarea.get("proyecto"):
+            partes.append(f"Proyecto: {tarea['proyecto']}")
+        if tarea.get("nota"):
+            partes.append(f"Contexto: {tarea['nota']}")
+        if completado:
+            partes.append(f"Acabo de completar: {completado}")
+        if siguiente:
+            partes.append(f"Siguiente paso: {siguiente}")
+            partes.append("Recomiéndame cómo ejecutarlo y qué cambiar exactamente. "
+                          "Si es una decisión, dame opciones numeradas.")
+        else:
+            partes.append("El proceso está completo. Resúmeme el resultado y "
+                          "recomiéndame el siguiente paso.")
+        return "\n".join(partes)
+
+    def continuar_tarea(self, tarea: dict):
+        if tarea.get("estado") == "hecha":
+            return
+        pasos = tarea.get("pasos") or []
+        actual = next((p for p in pasos if not p.get("hecho")), None)
+        if pasos and actual is None:
+            tarea["estado"] = "hecha"
+            tarea["hecha_en"] = ahora()
+            tarea["actualizada"] = ahora()
+            guardar_tareas(self.tareas)
+            self.recargar_tareas()
+            self.avisar("Proceso completado.")
+            self._abrir_chat_proceso(tarea, self._prompt_proceso(tarea, None, None))
+            return
+        if actual is not None:
+            completado = actual.get("texto")
+            actual["hecho"] = True
+            tarea["estado"] = "curso"
+            tarea["actualizada"] = ahora()
+            siguiente = self._siguiente_paso(tarea)
+            if siguiente is None:
+                tarea["estado"] = "hecha"
+                tarea["hecha_en"] = ahora()
+                self.avisar("Proceso completado.")
+            else:
+                self.avisar(f"Siguiente · {siguiente}")
+            guardar_tareas(self.tareas)
+            self.recargar_tareas()
+            prompt = self._prompt_proceso(tarea, completado, siguiente)
+        else:
+            tarea["estado"] = "curso"
+            tarea["actualizada"] = ahora()
+            guardar_tareas(self.tareas)
+            self.recargar_tareas()
+            prompt = (f"Tarea: {tarea.get('titulo', '')}\n"
+                      + (f"Proyecto: {tarea['proyecto']}\n" if tarea.get("proyecto") else "")
+                      + "No tiene pasos definidos. Propón un proceso con pasos concretos "
+                        "y recomiéndame por dónde empezar.")
+        self._abrir_chat_proceso(tarea, prompt)
+
+    def _abrir_chat_proceso(self, tarea: dict, prompt: str):
+        destino = tarea.get("continuar_en", "ia")
+        if destino == "opencode":
+            argv = ([str(OPENCODE_BIN), "--prompt", prompt] if OPENCODE_BIN.exists()
+                    else ["opencode", "--prompt", prompt])
+            self.ir("terminal")
+            self.nueva_terminal("Proceso · " + tarea.get("titulo", "")[:18], str(CASA), argv)
+        elif destino == "terminal":
+            self.ir("terminal")
+            self.nueva_terminal("Proceso · " + tarea.get("titulo", "")[:18], str(CASA))
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(prompt, -1)
+            self.avisar("Prompt copiado. Pégalo en la terminal para continuar.")
+        else:
+            self.ir("ia")
+            self.enviar_ia(texto=prompt)
+
     def _cambiar_curso(self, tarea: dict):
         tarea["estado"] = "pendiente" if tarea.get("estado") == "curso" else "curso"
         tarea["actualizada"] = ahora()
@@ -1353,6 +1474,15 @@ class Ventana(Gtk.ApplicationWindow):
         marco = Gtk.Frame()
         marco.add(nota)
         caja.pack_start(marco, False, False, 0)
+
+        lbl_destino = etiqueta("Continuar en", "rotulo")
+        caja.pack_start(lbl_destino, False, False, 4)
+        destino = Gtk.ComboBoxText()
+        destino.append("ia", "IA local (recomendaciones)")
+        destino.append("opencode", "OpenCode (ejecuta cambios)")
+        destino.append("terminal", "Terminal (copiar el prompt)")
+        destino.set_active_id((tarea or {}).get("continuar_en", "ia"))
+        caja.pack_start(destino, False, False, 0)
 
         caja.pack_start(etiqueta("Pasos", "rotulo"), False, False, 4)
         caja_pasos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -1427,6 +1557,7 @@ class Ventana(Gtk.ApplicationWindow):
                     nota.get_buffer().get_end_iter(), True).strip(),
                 "pasos": [{"texto": f["entrada"].get_text().strip(), "hecho": f["check"].get_active()}
                           for f in filas_pasos if f["entrada"].get_text().strip()],
+                "continuar_en": destino.get_active_id() or "ia",
             }
             if not datos["titulo"]:
                 self.avisar("La tarea necesita un título.", malo=True)
@@ -1919,6 +2050,89 @@ class Ventana(Gtk.ApplicationWindow):
         dialogo.connect("response", self._respuesta_personalizar)
         dialogo.connect("destroy", lambda *_: setattr(self, "_dialogo_personalizar", None))
         dialogo.show_all()
+        self._actualizar_preview()
+
+    def _aplicar_preset(self, clave: str):
+        self.cfg.update(PRESETS.get(clave, {}))
+        guardar_config(self.cfg)
+        self.aplicar_config()
+        self._actualizar_preview()
+        self.avisar(f"Tema «{clave}» aplicado.")
+        if self._dialogo_personalizar is not None:
+            dialogo = self._dialogo_personalizar
+            dialogo.destroy()
+            GLib.idle_add(self.abrir_personalizar)
+
+    def _cambiar_color(self, clave: str, rgba: Gdk.RGBA):
+        self.cfg[clave] = rgba.to_string()
+        guardar_config(self.cfg)
+        self.aplicar_config()
+        self._actualizar_preview()
+
+    def _cambiar_fuente(self, cual: str, nombre: str):
+        desc = Pango.FontDescription(nombre)
+        familia = desc.get_family() or self.cfg["fuente_ui"]
+        tamano = max(7, round(desc.get_size() / Pango.SCALE)) if desc.get_size() > 0 else 12
+        if cual == "ui":
+            self.cfg["fuente_ui"] = familia
+            self.cfg["tam_ui"] = tamano
+        else:
+            self.cfg["fuente_term"] = familia
+            self.cfg["tam_term"] = tamano
+        guardar_config(self.cfg)
+        self.aplicar_config()
+        self._actualizar_preview()
+
+    def _cambiar_paleta(self, valor):
+        if valor:
+            self.cfg["paleta"] = valor
+            guardar_config(self.cfg)
+            self.aplicar_config()
+            self._actualizar_preview()
+
+    def _cambiar_densidad(self, valor):
+        if valor:
+            self.cfg["densidad"] = valor
+            guardar_config(self.cfg)
+            self.aplicar_config()
+            self._actualizar_preview()
+
+    def _cambiar_layout(self, valor):
+        if not valor:
+            return
+        self.cfg["dividida"] = valor in {"horizontal", "vertical"}
+        self.cfg["dividida_vertical"] = valor == "vertical"
+        guardar_config(self.cfg)
+        if self.paned is not None:
+            self.paned.set_orientation(
+                Gtk.Orientation.VERTICAL if self.cfg["dividida_vertical"]
+                else Gtk.Orientation.HORIZONTAL)
+        self.alternar_dividida(self.cfg["dividida"])
+        self._actualizar_preview()
+
+    def _cambiar_barra_visible(self, visible: bool):
+        self.cfg["sidebar_visible"] = bool(visible)
+        guardar_config(self.cfg)
+        self.rail.set_visible(bool(visible) and not self.completo)
+        self._actualizar_preview()
+
+    def _cambiar_lado(self, valor):
+        if valor in {"izquierda", "derecha"}:
+            self.cfg["sidebar_lado"] = valor
+            guardar_config(self.cfg)
+            self.aplicar_config()
+            self._actualizar_preview()
+
+    def _cambiar_ancho(self, valor):
+        self.cfg["sidebar"] = int(valor)
+        guardar_config(self.cfg)
+        self.rail.set_size_request(int(valor), -1)
+        self._actualizar_preview()
+
+    def _cambiar_imagen(self, ruta: str):
+        self.cfg["imagen_rail"] = ruta or ""
+        guardar_config(self.cfg)
+        self.aplicar_config()
         self._actualizar_preview()
 
     def _respuesta_personalizar(self, dialogo, respuesta):
