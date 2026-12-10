@@ -1260,16 +1260,35 @@ class Ventana(Gtk.ApplicationWindow):
         self.cfg["notif_y"] = y
         return False
 
+    def _posicion_notif(self) -> tuple[int, int]:
+        try:
+            x, y = self.notif.translate_coordinates(self.overlay_ventana, 0, 0)
+            if x is not None and y is not None and x >= 0 and y >= 0:
+                return int(x), int(y)
+        except Exception:
+            pass
+        if self.cfg.get("notif_movida"):
+            return int(self.cfg.get("notif_x", 14)), int(self.cfg.get("notif_y", 14))
+        ancho_rail = (int(self.cfg.get("sidebar", 230))
+                      if self.rail.get_visible() and self.cfg.get("sidebar_lado") != "derecha"
+                      else 0)
+        alto_ventana = self.overlay_ventana.get_allocated_height()
+        alto = self.notif.get_allocated_height()
+        if alto <= 1:
+            alto = self.notif.get_preferred_height()[1]
+        return 14 + ancho_rail, max(6, alto_ventana - alto - 14)
+
     def _notif_press(self, _widget, evento):
         if evento.button != 1:
             return False
-        alloc = self.notif.get_allocation()
-        self._notif_arrastre = (evento.x_root, evento.y_root, alloc.x, alloc.y,
-                                max(1, alloc.width), max(1, alloc.height))
+        x0, y0 = self._posicion_notif()
+        ancho = max(1, self.notif.get_allocated_width())
+        alto = max(1, self.notif.get_allocated_height())
+        self._notif_arrastre = (evento.x_root, evento.y_root, x0, y0, ancho, alto)
         self.notif.set_halign(Gtk.Align.START)
         self.notif.set_valign(Gtk.Align.START)
-        self.notif.set_margin_start(alloc.x)
-        self.notif.set_margin_top(alloc.y)
+        self.notif.set_margin_start(x0)
+        self.notif.set_margin_top(y0)
         self.notif.set_margin_bottom(0)
         self.notif.set_margin_end(0)
         return True
