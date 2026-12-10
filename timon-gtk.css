@@ -1,0 +1,217 @@
+/* Timón nativo · GTK3. Papel oscuro cálido, vino y latón. */
+
+window {
+  background-color: #1b1512;
+  color: #efe3d0;
+  font-family: "Poppins", sans-serif;
+  font-size: 13px;
+}
+
+headerbar {
+  background-image: linear-gradient(180deg, #241b17, #1e1613);
+  border: none;
+  box-shadow: none;
+  min-height: 44px;
+  padding: 0 8px;
+}
+headerbar .title {
+  font-family: "Story Master", serif;
+  font-size: 17px;
+  color: #f4ead8;
+}
+headerbar .subtitle {
+  color: #a08a73;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+headerbar button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #d8cbb6;
+  padding: 5px;
+}
+headerbar button:hover { background: rgba(255, 255, 255, .07); border-radius: 7px; }
+
+.rail {
+  background-image: linear-gradient(168deg, #45090a, #2c0708);
+  border-right: 1px solid #170c0a;
+}
+.marca { color: #f1e7d7; }
+.marca-sub {
+  color: rgba(241, 231, 215, .52);
+  font-size: 8.5px;
+  letter-spacing: 3px;
+}
+.nav {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: rgba(241, 231, 215, .68);
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.nav:hover { background: rgba(241, 231, 215, .07); color: #fff6e9; }
+.nav.activo {
+  background: rgba(241, 231, 215, .1);
+  color: #fff8ec;
+  box-shadow: inset 3px 0 0 #c19a5b;
+}
+.nav.activo image { color: #e2c48d; }
+.estado { color: #a08a73; font-size: 10.5px; }
+.rail-nota {
+  color: rgba(241, 231, 215, .45);
+  font-size: 10px;
+}
+
+notebook { background: #17110e; }
+notebook > header { background: #1e1613; border: none; }
+notebook tab {
+  background: #1a1310;
+  border: 1px solid #2a1f19;
+  border-bottom: none;
+  color: #a08a73;
+  padding: 7px 10px;
+  min-height: 26px;
+}
+notebook tab:checked {
+  background: #500000;
+  color: #f4ead8;
+  border-color: #500000;
+}
+notebook tab:hover { color: #efe3d0; }
+notebook tab label { padding: 0 2px; }
+.cerrar-tab {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: inherit;
+  padding: 0;
+  min-width: 18px;
+  min-height: 18px;
+  opacity: .55;
+}
+.cerrar-tab:hover { opacity: 1; background: rgba(255, 255, 255, .1); border-radius: 4px; }
+.terminada { color: #8f7a63; font-style: italic; }
+
+.resumen { color: #f4ead8; font-size: 15px; }
+.chip {
+  background: rgba(193, 154, 91, .16);
+  border: 1px solid rgba(193, 154, 91, .3);
+  border-radius: 5px;
+  color: #d9b77c;
+  font-size: 8.5px;
+  letter-spacing: 1px;
+  padding: 2px 6px;
+}
+.tarjeta {
+  background: #241c17;
+  border: 1px solid #33261f;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.tarjeta:hover { border-color: #4a382d; }
+.tarjeta.en-curso { box-shadow: inset 3px 0 0 #c19a5b; }
+.tarea-titulo { color: #f1e7d7; }
+.nota { color: #a08a73; font-size: 11.5px; }
+.contador { color: #8f7a63; font-size: 10.5px; }
+.vacio { color: #8f7a63; padding: 26px; }
+
+button {
+  background: #2a211c;
+  border: 1px solid #3a2b22;
+  border-radius: 8px;
+  color: #efe3d0;
+  padding: 6px 11px;
+  box-shadow: none;
+}
+button:hover { background: #332720; border-color: #4a382d; }
+button:active { background: #3b2c24; }
+button.primario {
+  background: #500000;
+  border-color: #500000;
+  color: #fbf4e6;
+  font-weight: 500;
+}
+button.primario:hover { background: #650505; }
+button.peligro { color: #e5907a; }
+button.grabando { color: #ff9b80; }
+
+entry, textview, textview text {
+  background: #241c17;
+  color: #efe3d0;
+  border: 1px solid #3a2b22;
+  border-radius: 8px;
+}
+entry { padding: 7px 10px; }
+entry:focus, textview:focus { border-color: #8a6a3a; box-shadow: 0 0 0 2px rgba(138, 106, 58, .18); }
+textview text { border: none; }
+frame {
+  border: 1px solid #3a2b22;
+  border-radius: 8px;
+}
+frame > border { border: none; }
+
+checkbutton { color: #efe3d0; }
+checkbutton check {
+  background: #241c17;
+  border: 1px solid #5a4637;
+  border-radius: 4px;
+  min-width: 15px;
+  min-height: 15px;
+}
+checkbutton check:checked { background: #500000; border-color: #500000; color: #f4ead8; }
+
+progressbar trough {
+  background: #3a2b22;
+  border-radius: 4px;
+  min-height: 5px;
+}
+progressbar progress {
+  background-image: linear-gradient(90deg, #c19a5b, #d9b77c);
+  border-radius: 4px;
+  min-height: 5px;
+}
+.barra { min-height: 5px; }
+.paso label { font-size: 11.5px; }
+
+combobox button {
+  background: #241c17;
+  border: 1px solid #3a2b22;
+  color: #efe3d0;
+}
+combobox window { background: #241c17; color: #efe3d0; }
+
+scrollbar { background: transparent; }
+scrollbar slider {
+  background: #3a2b22;
+  border-radius: 6px;
+  min-width: 7px;
+  min-height: 7px;
+}
+scrollbar slider:hover { background: #4a382d; }
+
+.chat { background: #1b1512; }
+.chat text { background: #1b1512; }
+
+.aviso {
+  background: #2c0708;
+  color: #f4ead8;
+  border-top: 1px solid rgba(193, 154, 91, .35);
+  font-size: 11.5px;
+}
+.aviso.malo { color: #ffb09a; }
+
+.salir {
+  background: rgba(28, 22, 19, .78);
+  border: 1px solid rgba(193, 154, 91, .35);
+  color: #d8cbb6;
+  font-size: 10px;
+  padding: 5px 9px;
+  opacity: .35;
+}
+.salir:hover { opacity: 1; background: #2c0708; }
+
+dialog, dialog .dialog-action-area { background: #1b1512; color: #efe3d0; }
+dialog .title { color: #f4ead8; }
+.rotulo { color: #a08a73; font-size: 10px; letter-spacing: .6px; }

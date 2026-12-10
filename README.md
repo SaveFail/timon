@@ -1,125 +1,132 @@
 # Timón
 
-Lo hice porque tenía las tareas en una ventana, la terminal en otra y el modelo
-en una tercera. Timón las junta en una sola pantalla, en castellano y sin que
-nada salga del equipo.
+**Una aplicación de escritorio, no una web.** Terminales reales, tareas con
+progreso, OpenCode e IA local en una ventana nativa de GTK3 con VTE. Sin
+navegador, sin Electron y sin servidores de por medio.
 
-Las tareas viven en un archivo local, las terminales son PTY de verdad y la IA
-es cualquier modelo que tengas descargado en Ollama. También lee las sesiones de
-OpenCode y las abre como una pestaña más.
-
-<img src="capturas/tareas.png" alt="Tareas con pasos y progreso" width="820">
-<img src="capturas/terminales.png" alt="Dos terminales en disposición juntas" width="820">
-<img src="capturas/terminal-completa.png" alt="Terminal a pantalla completa, sin cabecera ni pestañas" width="820">
+<img src="capturas/nativa-tareas.png" alt="Tareas con pasos y progreso" width="820">
+<img src="capturas/nativa-terminal.png" alt="Terminal nativa con pestañas" width="820">
+<img src="capturas/nativa-completa.png" alt="Terminal a pantalla completa" width="820">
 
 ## Qué hace
 
-- **Tareas con pasos**: cada una lleva proyecto, nota y subtareas; el progreso se
-  calcula solo y las terminadas quedan tachadas en su sitio.
-- **Terminales reales** (PTY, no una simulación): `vim`, `htop`, `ssh` y cualquier
-  TUI funcionan como en una consola.
-- **Varias a la vez**, en dos disposiciones: una por pestaña o una rejilla con
-  todas en pantalla. La elección se recuerda.
-- **Enlace para compartir**: cada terminal tiene una vista de solo lectura en
-  `/ver/<id>`, para abrirla en otra ventana o en el móvil.
-- **Pantalla completa**: el botón **Enfocar** (o `Ctrl+Shift+F`) esconde el rail,
-  la cabecera, las pestañas y el título del panel: queda solo la terminal.
-- **OpenCode**: lista las conversaciones del servidor local y las abre con
-  `opencode --session <id>` en la carpeta que les corresponde.
-- **IA local** con Ollama, en streaming. Las respuestas con viñetas se convierten
-  en tareas con un clic.
-- **Dictado** con dos motores: el del navegador (Google, en vivo, con comas y
-  puntos por pausas) y Whisper local. Hay corrección de marcas y botones para
-  copiar o insertar el texto donde estés escribiendo.
+- **Terminal de verdad.** VTE, el mismo motor de las terminales de GNOME:
+  `vim`, `htop`, `ssh`, colores y TUI funcionan igual que en una consola.
+- **Pestañas** para varias terminales, cerrar cada una y crear otras con
+  `Ctrl+Shift+T`.
+- **Pantalla completa** con `F11` o `Ctrl+Shift+F`: desaparecen el rail, la
+  cabecera, las pestañas y el título; queda la terminal sola. Se sale con el
+  botón flotante o el mismo atajo.
+- **Tareas** con pasos, proyecto, nota y progreso. Se tachan al cerrarlas, las
+  hechas se pueden mostrar u ocultar y todo se guarda en `data/tareas.json`.
+- **OpenCode**: lista las conversaciones del servidor local y las abre en una
+  pestaña con `opencode --session`.
+- **IA local**: chat con los modelos de Ollama, en streaming. Las respuestas con
+  viñetas se convierten en tareas con un botón.
+- **Dictado local**: graba con el micrófono y transcribe con Whisper; el texto
+  corregido se inserta en el campo que estabas usando o se copia al portapapeles.
 
 ## Lo que no hace
 
-- No hay usuarios, contraseñas ni permisos: es para tu equipo, no para un
-  servidor compartido.
-- Las terminales viven en memoria. Si reinicias el servidor se cierran; las
-  tareas sí se guardan.
-- No hay app móvil; la vistas compartidas se ven en el navegador del teléfono.
-- El dictado del motor «Navegador» lo resuelve Chrome con Google. Todo lo demás
-  es local.
+- No abre el navegador. La versión web del principio del proyecto sigue
+  disponible como extra (`timon web`), pero esta app no la necesita.
+- Las terminales viven en memoria: al cerrar la aplicación se terminan. Las
+  tareas sí persisten.
+- No hay usuarios ni contraseñas: es una app de escritorio para tu equipo.
+- El dictado es local (Whisper). El dictado con Google solo existe en la
+  versión web opcional.
 
-## Lo que necesita
+## Requisitos
 
-- Linux con Chrome o Chromium (el dictado en vivo es de Chrome).
-- Python 3.10 o superior. Timón usa solo la biblioteca estándar.
+- Linux con GTK3 y VTE:
+  ```bash
+  sudo apt install python3-gi gir1.2-vte-2.91
+  ```
+- Python 3.10 o superior.
 - Opcional: [Ollama](https://ollama.com) con algún modelo (`ollama pull
   qwen2.5:3b-instruct` sirve para empezar).
 - Opcional: OpenCode con su servidor en marcha.
-- Opcional: `whisper-ctranslate2` en `~/.local/bin` para dictar sin internet.
+- Opcional: `whisper-ctranslate2` en `~/.local/bin` para el dictado.
 
-## Arrancar
+## Instalar y abrir
 
 ```bash
 git clone https://github.com/SaveFail/timon.git
 cd timon
-./run.sh
-```
-
-Abre <http://127.0.0.1:8096>. Para dejarlo como servicio de usuario, con lanzador
-en el menú de aplicaciones y el comando `timon`:
-
-```bash
 ./instalar.sh
 ```
 
-Desde cualquier terminal:
+`instalar.sh` copia las tipografías, deja el comando `timon` en
+`~/.local/bin` y crea dos lanzadores: **Timón** y **Timón terminal**.
 
 ```bash
-timon            # arranca si hace falta y abre la cabina como ventana
-timon terminal   # abre directo una terminal a pantalla completa
-timon estado     # servidor, servicio y memoria
-timon parar      # lo detiene
+timon            # abre la aplicación de escritorio
+timon terminal   # abre directo en terminal a pantalla completa
+timon estado     # dependencias, servicios y memoria
+timon parar      # la cierra
 ```
 
-Desde el móvil, en la misma red: `./run.sh --host 0.0.0.0` y entra en
-`http://<ip-del-equipo>:8096`. Sin contraseña, así que solo en redes de confianza.
-
-Detener: `./parar.sh`. Comprobar que todo responde: `./pruebas.sh`.
+También se puede arrancar sin instalar: `./run.sh`.
 
 ## Atajos
 
 | Tecla | Qué hace |
 | --- | --- |
-| `Alt` + `1…4` | Cambiar de sección |
-| `Ctrl` + `Shift` + `F` | Terminal a pantalla completa (entrar o salir) |
 | `Ctrl` + `Shift` + `T` | Nueva terminal |
-| `Ctrl` + `Shift` + `D` | Abrir el dictado |
-| `Esc` | Cerrar el dictado o el diálogo |
+| `Ctrl` + `Shift` + `W` | Cerrar la terminal actual |
+| `Ctrl` + `Shift` + `F` o `F11` | Pantalla completa (entrar o salir) |
+| `Alt` + `1…4` | Terminal, Tareas, IA, OpenCode |
+| `Ctrl` + `Page Up/Down` | Cambiar de pestaña |
+| `Alt` + `←/→` | Cambiar de pestaña (también a pantalla completa) |
+
+## Consumo
+
+La app completa ronda **90–100 MB de RAM** (GTK + VTE + Python), sin ningún
+proceso de Chromium. `timon estado` muestra lo que ocupa en ese momento.
+La versión web, si se abre con `timon web`, sí usa el navegador.
+
+## Datos
+
+- `data/tareas.json`: tareas, pasos, proyectos y notas. Es el mismo archivo que
+  usa la versión web, así que las tareas se comparten.
+- Las grabaciones de dictado van a un archivo temporal que se borra al
+  transcribir.
+
+## Versión web opcional
+
+El primer Timón era una web local con xterm.js. Se conserva por dos motivos:
+compartir una terminal por enlace y el dictado en vivo con Google.
+
+```bash
+timon web          # arranca el servidor y abre la versión web
+timon web parar
+timon web logs
+```
+
+No es necesaria para la aplicación nativa.
 
 ## Cómo está hecho
 
-Un servidor HTTP de unas 900 líneas en Python estándar (`servidor.py`) y un
-cliente sin framework en `public/`. La terminal del navegador es
-[xterm.js](https://xtermjs.org/); el PTY se maneja con `pty`, `select` e `ioctl`,
-la salida va por SSE y la entrada por POST.
-
 ```
-servidor.py          HTTP + PTY + tareas + puentes con Ollama y OpenCode
-public/index.html    la cabina
-public/app.js        estado, vistas, terminales, dictado
-public/estilos.css   papel cálido, vino y latón
-public/compartir.*   vista de solo lectura para compartir una terminal
-data/tareas.json     tus tareas (no se versiona)
+timon-gtk.py       la aplicación (GTK3, VTE, tareas, IA y dictado)
+timon-gtk.css      el tema oscuro cálido
+timon              el comando de terminal
+instalar.sh        tipografías, comando y lanzadores
+servidor.py        la versión web opcional
+public/            cliente de la versión web
+data/tareas.json   tus tareas (no se versiona)
 ```
 
-El puerto y las direcciones se cambian por entorno:
+La app no usa dependencias de Python: solo `python3-gi` (Gtk, Vte, GLib, Pango)
+y la biblioteca estándar. La IA habla con Ollama por HTTP; OpenCode, con su API
+local; el dictado, con `pw-record`/`arecord` y `whisper-ctranslate2`.
+
+## Pruebas
 
 ```bash
-TIMON_PUERTO=8097 TIMON_OLLAMA=http://127.0.0.1:11434 ./run.sh
-TIMON_OPENCODE=http://127.0.0.1:49374 TIMON_WHISPER_MODELO=medium ./run.sh
+./pruebas.sh          # servidor web, corrección y parte nativa
+python3 pruebas-native.py
 ```
-
-## Deuda conocida
-
-- Las sesiones de OpenCode que están trabajando se refrescan solo al pulsar
-  **Refrescar**.
-- El dictado local tarda según el modelo; `small` va bien en CPU, `medium` es más
-  preciso y más lento.
-- En modo «juntas» con más de cuatro terminales la rejilla pide scroll.
 
 ## Licencia
 

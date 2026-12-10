@@ -92,6 +92,23 @@ else
   echo "  (la corrección del dictado no se prueba: falta node en PATH)"
 fi
 
+if python3 - <<'PY' >/dev/null 2>&1
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Vte", "2.91")
+from gi.repository import Gtk, Vte
+PY
+then
+  SALIDA_NATIVA="$(python3 pruebas-native.py 2>&1)"
+  if echo "$SALIDA_NATIVA" | grep -q "0 fallan"; then
+    PASA=$((PASA+1)); echo "  ok   aplicación nativa (datos y dictado)"
+  else
+    FALLA=$((FALLA+1)); echo "  FALLA aplicación nativa"; echo "$SALIDA_NATIVA" | tail -8
+  fi
+else
+  echo "  (la parte nativa no se prueba: faltan python3-gi / VTE)"
+fi
+
 echo
 echo "  $PASA pasan · $FALLA fallan"
 [ "$FALLA" -eq 0 ]

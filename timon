@@ -1,100 +1,140 @@
 #!/usr/bin/env bash
-# Timón desde el terminal: arranca el servidor si hace falta y abre la cabina
-# como ventana de escritorio (Chrome en modo app, sin Electron).
+# Timón · cabina de trabajo nativa (GTK3 + VTE).
 #
-#   timon             abre la cabina
-#   timon terminal    abre directo una terminal a pantalla completa
-#   timon estado      servidor, servicio y memoria
-#   timon parar       detiene el servidor
-#   timon logs        sigue el registro
+#   timon             abre la aplicación de escritorio
+#   timon terminal    abre directo en terminal a pantalla completa
+#   timon estado      dependencias, servicios y memoria
+#   timon parar       cierra la aplicación (y el servidor web si está activo)
+#   timon web         abre la versión web opcional en el navegador
+#   timon web logs    sigue el registro del servidor web
 set -uo pipefail
 
 RAIZ="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+NATIVO="$RAIZ/timon-gtk.py"
 BASE="http://127.0.0.1:${TIMON_PUERTO:-8096}"
 
-vivo() { curl -sf --max-time 1 "$BASE/api/estado" >/dev/null 2>&1; }
+dependencias_nativas() {
+  python3 - <<'PY' >/dev/null 2>&1
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Vte", "2.91")
+from gi.repository import Gtk, Vte
+PY
+}
 
-arrancar() {
-  vivo && return 0
+vivo_web() { curl -sf --max-time 1 "$BASE/api/estado" >/dev/null 2>&1; }
+
+arrancar_web() {
+  vivo_web && return 0
   if systemctl --user cat timon.service >/dev/null 2>&1; then
     systemctl --user start timon.service >/dev/null 2>&1
   else
     mkdir -p "$RAIZ/data"
     nohup python3 "$RAIZ/servidor.py" >>"$RAIZ/data/servidor.log" 2>&1 &
   fi
-  for _ in $(seq 1 40); do vivo && return 0; sleep 0.2; done
-  echo "Timón no arrancó. Revisa: journalctl --user -u timon -n 40" >&2
+  for _ in $(seq 1 40); do vivo_web && return 0; sleep 0.2; done
+  echo "El servidor web no arrancó. Revisa $RAIZ/data/servidor.log" >&2
   return 1
 }
 
-abrir_ventana() {
-  local destino="$BASE"
-  [ "${1:-}" = "terminal" ] && destino="$BASE/?enfoque=1"
+abrir_web() {
   local navegador=""
-  for candidato in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do
+  for candidato in google-chrome google-chrome-stable chromium chromium-browser; do
     if command -v "$candidato" >/dev/null 2>&1; then navegador="$candidato"; break; fi
   done
   if [ -n "$navegador" ]; then
-    # Perfil compartido a propósito: si Chrome ya está abierto, la ventana reutiliza
-    # el proceso y no duplica la memoria. Para aislarla: TIMON_PERFIL=1 timon
-    local extra=()
-    if [ "${TIMON_PERFIL:-0}" = "1" ]; then
-      mkdir -p "$HOME/.local/share/timon/perfil"
-      extra+=(--user-data-dir="$HOME/.local/share/timon/perfil")
-    fi
-    nohup "$navegador" --app="$destino" --start-maximized --window-size=1280,800 \
-      --no-first-run --disable-features=Translate,MediaRouter \
-      --disable-background-networking "${extra[@]}" >/dev/null 2>&1 &
+    nohup "$navegador" --app="$BASE" --start-maximized --no-first-run \
+      --disable-features=Translate,MediaRouter --disable-background-networking \
+      >/dev/null 2>&1 &
   else
-    xdg-open "$destino" >/dev/null 2>&1 &
+    xdg-open "$BASE" >/dev/null 2>&1 &
   fi
 }
 
-memoria() {
-  local bytes=""
-  if systemctl --user is-active --quiet timon.service 2>/dev/null; then
-    bytes="$(systemctl --user show -p MemoryCurrent --value timon.service 2>/dev/null)"
-  fi
-  if [ -z "$bytes" ] || [ "$bytes" = "[not set]" ]; then
-    local pid
-    pid="$(pgrep -f "$RAIZ/servidor.py" | head -1 || true)"
-    [ -n "$pid" ] && bytes=$(( $(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ') * 1024 ))
-  fi
-  if [ -n "${bytes:-}" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
-    echo "servidor: $((bytes / 1024 / 1024)) MB en RAM"
+memoria_nativa() {
+  local pid rss mayor=0 elegido=""
+  for pid in $(pgrep -f "timon-gtk.py" 2>/dev/null); do
+    rss="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')"
+    if [ -n "$rss" ] && [ "$rss" -gt "$mayor" ] 2>/dev/null; then
+      mayor="$rss"; elegido="$pid"
+    fi
+  done
+  if [ -n "$elegido" ]; then
+    echo "aplicación: $((mayor / 1024)) MB en RAM (pid $elegido)"
   fi
 }
 
 case "${1:-abrir}" in
-  abrir | abrir\ ventana)
-    arrancar || exit 1
-    abrir_ventana cabina
-    echo "Timón abierto en $BASE"
+  abrir | "")
+    if ! dependencias_nativas; then
+      echo "Faltan python3-gi y gir1.2-vte-2.91. Instálalos con:" >&2
+      echo "  sudo apt install python3-gi gir1.2-vte-2.91" >&2
+      exit 1
+    fi
+    exec python3 "$NATIVO" --normal
     ;;
-  terminal | foco | enfoque)
-    arrancar || exit 1
-    abrir_ventana terminal
-    echo "Timón abierto en modo terminal: $BASE/?enfoque=1"
+  terminal | enfoque | foco)
+    if ! dependencias_nativas; then
+      echo "Faltan python3-gi y gir1.2-vte-2.91." >&2
+      exit 1
+    fi
+    exec python3 "$NATIVO" --enfoque
+    ;;
+  web)
+    case "${2:-abrir}" in
+      logs)
+        if systemctl --user cat timon.service >/dev/null 2>&1; then
+          journalctl --user -u timon -f
+        else
+          tail -f "$RAIZ/data/servidor.log"
+        fi
+        ;;
+      parar)
+        if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+          systemctl --user stop timon.service && echo "Servidor web detenido."
+        elif pkill -f "$RAIZ/servidor.py"; then
+          echo "Servidor web detenido."
+        else
+          echo "El servidor web no estaba corriendo."
+        fi
+        ;;
+      *)
+        arrancar_web || exit 1
+        abrir_web
+        echo "Versión web en $BASE (opcional; la app nativa es «timon»)"
+        ;;
+    esac
     ;;
   estado)
-    if vivo; then echo "servidor: en línea · $BASE"; else echo "servidor: parado"; fi
-    if systemctl --user is-active --quiet timon.service 2>/dev/null; then
-      echo "servicio: activo (systemd --user)"
-    elif systemctl --user cat timon.service >/dev/null 2>&1; then
-      echo "servicio: instalado, parado"
+    if dependencias_nativas; then
+      echo "aplicación nativa: lista (GTK3 + VTE)"
     else
-      echo "servicio: no instalado"
+      echo "aplicación nativa: faltan python3-gi / gir1.2-vte-2.91"
     fi
-    memoria
+    memoria_nativa
+    if [ -x "$HOME/.local/bin/whisper-ctranslate2" ]; then
+      echo "dictado local: whisper disponible"
+    else
+      echo "dictado local: falta whisper-ctranslate2"
+    fi
+    if curl -sf --max-time 1 "http://127.0.0.1:11434/api/tags" >/dev/null 2>&1; then
+      echo "Ollama: en línea"
+    else
+      echo "Ollama: parado"
+    fi
+    if vivo_web; then echo "versión web: en línea · $BASE"; else echo "versión web: parada"; fi
     ;;
   parar)
-    if systemctl --user is-active --quiet timon.service 2>/dev/null; then
-      systemctl --user stop timon.service && echo "Timón detenido."
-    elif pkill -f "$RAIZ/servidor.py"; then
-      echo "Timón detenido."
-    else
-      echo "Timón no estaba corriendo."
+    cerrar=0
+    if pgrep -f "python3 $NATIVO" >/dev/null 2>&1; then
+      pkill -f "python3 $NATIVO" && echo "Aplicación cerrada." && cerrar=1
     fi
+    if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+      systemctl --user stop timon.service && echo "Servidor web detenido." && cerrar=1
+    elif pkill -f "$RAIZ/servidor.py" 2>/dev/null; then
+      echo "Servidor web detenido." && cerrar=1
+    fi
+    [ "$cerrar" -eq 0 ] && echo "Timón no estaba corriendo."
     ;;
   logs)
     if systemctl --user cat timon.service >/dev/null 2>&1; then
@@ -104,7 +144,7 @@ case "${1:-abrir}" in
     fi
     ;;
   ayuda | --ayuda | -h | help)
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"
     ;;
   *)
     echo "No conozco «$1». Prueba: timon ayuda" >&2

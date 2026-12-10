@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Detiene el servidor de Timón (y con él, sus terminales).
-if pkill -f "/timon/servidor.py"; then
-  echo "Timón detenido."
-else
-  echo "Timón no estaba corriendo."
-fi
+# Cierra Timón (aplicación nativa y, si estuviera activo, el servidor web).
+RAIZ="$(cd "$(dirname "$0")" && pwd)"
+exec "$RAIZ/timon" parar

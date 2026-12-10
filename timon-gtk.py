@@ -1,0 +1,1406 @@
+#!/usr/bin/env python3
+"""Timón · aplicación de escritorio nativa (GTK3 + VTE).
+
+Sin navegador y sin Electron: terminales reales con VTE, tareas que comparten
+el mismo data/tareas.json, sesiones de OpenCode y chat con Ollama local.
+
+    timon            abre la cabina
+    timon terminal   abre en terminal a pantalla completa
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("Vte", "2.91")
+
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Vte  # noqa: E402
+
+RAIZ = Path(__file__).resolve().parent
+PUBLICO = RAIZ / "public"
+DATOS = Path(os.environ.get("TIMON_DATOS", RAIZ / "data"))
+TAREAS = DATOS / "tareas.json"
+CASA = Path.home()
+OLLAMA = os.environ.get("TIMON_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
+OPENCODE = os.environ.get("TIMON_OPENCODE", "http://127.0.0.1:49374").rstrip("/")
+OPENCODE_CONFIG = CASA / ".config/opencode/service.json"
+OPENCODE_BIN = CASA / ".opencode/bin/opencode"
+WHISPER = Path(os.environ.get(
+    "TIMON_WHISPER", str(CASA / ".local/bin/whisper-ctranslate2")))
+WHISPER_MODELO = os.environ.get("TIMON_WHISPER_MODELO", "small")
+
+SISTEMA_IA = (
+    "Eres la IA local de Timón, una cabina de trabajo en el escritorio. "
+    "Respondes en español, breve y concreto, sin relleno. Cuando te pidan un plan, "
+    "devuelve solo una lista de pasos, una por línea, empezando por '- '."
+)
+
+COLORES_TERMINAL = [
+    "#1d1612", "#cf7a63", "#a2c28b", "#d9b77c", "#93aec9", "#c99fba", "#93c5bf", "#e8ddc9",
+    "#766250", "#e5907a", "#bcd9a5", "#ecd3a4", "#aec9e2", "#ddb7d0", "#aedcd6", "#fff7ea",
+]
+
+
+def ahora() -> float:
+    return time.time()
+
+
+def escapar(texto: str) -> str:
+    return GLib.markup_escape_text(str(texto or ""))
+
+
+# ─────────────────────────── tareas ───────────────────────────
+
+SEMILLA = [{
+    "titulo": "Estrenar Timón",
+    "proyecto": "Timón",
+    "nota": "La cabina ya está montada. Marca lo que vayas probando.",
+    "estado": "pendiente",
+    "pasos": [
+        {"texto": "Abrir otra terminal con Ctrl+Shift+T", "hecho": False},
+        {"texto": "Dictar una tarea con el micrófono", "hecho": False},
+        {"texto": "Preguntar algo a la IA local", "hecho": False},
+    ],
+}]
+
+
+def leer_tareas() -> list[dict]:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    if TAREAS.exists():
+        try:
+            datos = json.loads(TAREAS.read_text("utf-8"))
+            tareas = datos.get("tareas", [])
+            if isinstance(tareas, list):
+                return tareas
+        except Exception:
+            try:
+                TAREAS.replace(TAREAS.with_suffix(".roto.json"))
+            except OSError:
+                pass
+    tareas = []
+    for base in SEMILLA:
+        t = dict(base)
+        t["id"] = "ta" + uuid.uuid4().hex[:6]
+        t["creada"] = ahora()
+        t["actualizada"] = ahora()
+        t["hecha_en"] = None
+        tareas.append(t)
+    guardar_tareas(tareas)
+    return tareas
+
+
+def guardar_tareas(tareas: list[dict]) -> None:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    temporal = TAREAS.with_suffix(".tmp")
+    temporal.write_text(json.dumps({"tareas": tareas}, ensure_ascii=False, indent=1), "utf-8")
+    os.replace(temporal, TAREAS)
+
+
+def normalizar_tarea(datos: dict, base: dict | None = None) -> dict:
+    t = dict(base or {})
+    for campo in ("titulo", "proyecto", "nota"):
+        if campo in datos:
+            valor = str(datos[campo] or "").strip()
+            if campo == "titulo" and not valor:
+                raise ValueError("La tarea necesita un título.")
+            t[campo] = valor[:2000] if campo == "nota" else valor[:200]
+    t.setdefault("titulo", "Sin título")
+    t.setdefault("proyecto", "")
+    t.setdefault("nota", "")
+    if "pasos" in datos:
+        pasos = []
+        for paso in datos.get("pasos") or []:
+            if isinstance(paso, str):
+                pasos.append({"texto": paso.strip()[:300], "hecho": False})
+            elif isinstance(paso, dict):
+                texto = str(paso.get("texto", "")).strip()[:300]
+                if texto:
+                    pasos.append({"texto": texto, "hecho": bool(paso.get("hecho"))})
+        t["pasos"] = pasos[:60]
+    t.setdefault("pasos", [])
+    if "estado" in datos and datos["estado"] in {"pendiente", "curso", "hecha"}:
+        if datos["estado"] == "hecha" and t.get("estado") != "hecha":
+            t["hecha_en"] = ahora()
+        if datos["estado"] != "hecha":
+            t["hecha_en"] = None
+        t["estado"] = datos["estado"]
+    t.setdefault("estado", "pendiente")
+    t.setdefault("creada", ahora())
+    t["actualizada"] = ahora()
+    return t
+
+
+# ─────────────────────────── utilidades ───────────────────────────
+
+def corregir_dictado(texto: str) -> str:
+    s = str(texto or "").strip()
+    cambios = [
+        (r"(?<![\w@.-])open ?code(?![\w@.-])", "OpenCode"),
+        (r"(?<![\w@.-])kathenix(?![\w@.-])", "Kathenix"),
+        (r"(?<![\w@.-])tim[oó]n(?![\w@.-])", "Timón"),
+        (r"(?<![\w@.-])whatsapp(?![\w@.-])", "WhatsApp"),
+        (r"(?<![\w@.-])chat ?gpt(?![\w@.-])", "ChatGPT"),
+        (r"(?<![\w@.-])open ?ai(?![\w@.-])", "OpenAI"),
+    ]
+    for patron, valor in cambios:
+        s = re.sub(patron, valor, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r"([,;:!?])(?=[^\s\d.,;:!?…])", r"\1 ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    if s:
+        s = re.sub(r"^([a-záéíóúüñ])", lambda m: m.group(1).upper(), s)
+        s = re.sub(r"([.!?…]\s+)([a-záéíóúüñ])", lambda m: m.group(1) + m.group(2).upper(), s)
+    return s
+
+
+def clave_opencode() -> str | None:
+    try:
+        return json.loads(OPENCODE_CONFIG.read_text("utf-8")).get("password")
+    except Exception:
+        return None
+
+
+def http_json(url: str, datos: dict | None = None, cabeceras: dict | None = None,
+              tiempo: float = 5.0):
+    cab = {"Content-Type": "application/json"}
+    cab.update(cabeceras or {})
+    cuerpo = json.dumps(datos).encode("utf-8") if datos is not None else None
+    peticion = urllib.request.Request(
+        url, data=cuerpo, headers=cab, method="POST" if cuerpo else "GET")
+    with urllib.request.urlopen(peticion, timeout=tiempo) as respuesta:
+        return json.loads(respuesta.read().decode("utf-8"))
+
+
+def modelos_ollama() -> list[str]:
+    try:
+        datos = http_json(OLLAMA + "/api/tags", tiempo=3)
+    except Exception:
+        return []
+    return [m.get("name") for m in datos.get("models", []) if m.get("name")]
+
+
+def ollama_vivo() -> bool:
+    try:
+        http_json(OLLAMA + "/api/tags", tiempo=1.5)
+        return True
+    except Exception:
+        return False
+
+
+def sesiones_opencode() -> tuple[bool, list[dict], str]:
+    clave = clave_opencode()
+    if not clave:
+        return False, [], "Falta la clave de OpenCode"
+    import base64
+    token = base64.b64encode(f"opencode:{clave}".encode()).decode()
+    try:
+        datos = http_json(OPENCODE + "/api/session", tiempo=4,
+                          cabeceras={"Authorization": f"Basic {token}"})
+    except Exception:
+        return False, [], "OpenCode no responde"
+    lista = datos.get("data") if isinstance(datos, dict) else datos
+    sesiones = []
+    for s in lista or []:
+        if not isinstance(s, dict):
+            continue
+        t = s.get("time") or {}
+        sesiones.append({
+            "id": s.get("id"),
+            "titulo": s.get("title") or "Sesión sin título",
+            "carpeta": (s.get("location") or {}).get("directory") or "",
+            "actualizada": (t.get("updated") or 0) / 1000,
+            "ocupada": bool(t.get("busy")) and (not t.get("idle") or t["busy"] > t["idle"]),
+            "modelo": (s.get("model") or {}).get("id") or "",
+        })
+    sesiones.sort(key=lambda x: x["actualizada"], reverse=True)
+    return True, sesiones, ""
+
+
+def relativo(segundos: float) -> str:
+    if not segundos:
+        return ""
+    s = max(1, time.time() - segundos)
+    if s < 60:
+        return "hace un momento"
+    if s < 3600:
+        return f"hace {int(s // 60)} min"
+    if s < 86400:
+        return f"hace {int(s // 3600)} h"
+    if s < 86400 * 6:
+        return f"hace {int(s // 86400)} d"
+    return time.strftime("%d/%m/%Y", time.localtime(segundos))
+
+
+def con_estilo(widget, *clases):
+    contexto = widget.get_style_context()
+    for clase in clases:
+        contexto.add_class(clase)
+    return widget
+
+
+def etiqueta(texto: str = "", clase: str | None = None, xalign: float = 0.0) -> Gtk.Label:
+    lbl = Gtk.Label(label=texto)
+    lbl.set_xalign(xalign)
+    if clase:
+        con_estilo(lbl, clase)
+    return lbl
+
+
+def icono_boton(nombre: str, tooltip: str) -> Gtk.Button:
+    boton = Gtk.Button()
+    boton.set_image(Gtk.Image.new_from_icon_name(nombre, Gtk.IconSize.BUTTON))
+    boton.set_relief(Gtk.ReliefStyle.NONE)
+    boton.set_tooltip_text(tooltip)
+    con_estilo(boton, "icono")
+    return boton
+
+
+# ─────────────────────────── ventana ───────────────────────────
+
+
+class Ventana(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application, enfoque: bool = False, vista: str = "terminal"):
+        super().__init__(application=app, title="Timón")
+        self.set_default_size(1220, 780)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        icono = PUBLICO / "icono-512.png"
+        if icono.exists():
+            try:
+                self.set_icon_from_file(str(icono))
+            except Exception:
+                pass
+        self.tareas = leer_tareas()
+        self.terminales: list[dict] = []
+        self.botones_nav: dict[str, Gtk.Button] = {}
+        self.vista = "terminal"
+        self.completo = False
+        self.ultimo_editable = None
+        self.grabando = False
+        self.proceso_grabacion: subprocess.Popen | None = None
+        self.ruta_grabacion = ""
+        self.historial_ia: list[dict] = []
+        self.ia_actual = ""
+        self._aviso_id = 0
+        self._construir()
+        self.connect("key-press-event", self._tecla)
+        self.connect("destroy", lambda *_: self._parar_grabacion(silencioso=True))
+        demo = os.environ.get("TIMON_DEMO_TERM")
+        if demo:
+            self.nueva_terminal(argv=["bash", "-lc", f"{demo}; exec bash"])
+        else:
+            self.nueva_terminal()
+        GLib.timeout_add(800, self._actualizar_estado)
+        GLib.timeout_add_seconds(40, self._actualizar_estado)
+        self.recargar_tareas()
+        self.cargar_modelos()
+
+    # ── armazón ──────────────────────────────────────────────
+    def _construir(self):
+        self.hb = Gtk.HeaderBar()
+        self.hb.set_show_close_button(True)
+        self.hb.set_title("Timón")
+        self.hb.set_subtitle("Terminal")
+        self.set_titlebar(self.hb)
+
+        self.mic = icono_boton("audio-input-microphone-symbolic", "Dictar con Whisper local")
+        self.mic.connect("clicked", lambda *_: self.alternar_dictado())
+        self.hb.pack_end(self.mic)
+        self.bt_nueva = icono_boton("tab-new-symbolic", "Nueva terminal (Ctrl+Shift+T)")
+        self.bt_nueva.connect("clicked", lambda *_: self.nueva_terminal())
+        self.hb.pack_end(self.bt_nueva)
+        self.bt_completo = icono_boton("view-fullscreen-symbolic", "Pantalla completa (Ctrl+Shift+F)")
+        self.bt_completo.connect("clicked", lambda *_: self.alternar_completo())
+        self.hb.pack_end(self.bt_completo)
+
+        self.rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        con_estilo(self.rail, "rail")
+        self.rail.set_size_request(214, -1)
+
+        marca = Gtk.Label()
+        marca.set_xalign(0)
+        marca.set_markup("<span font_desc='Story Master 26'>Timón</span>")
+        con_estilo(marca, "marca")
+        sub = etiqueta("CABINA DE TRABAJO", "marca-sub")
+        caja_marca = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        caja_marca.set_margin_start(4)
+        caja_marca.pack_start(marca, False, False, 0)
+        caja_marca.pack_start(sub, False, False, 0)
+        self.rail.pack_start(caja_marca, False, False, 26)
+
+        self._nav("terminal", "Terminal", "utilities-terminal-symbolic")
+        self._nav("tareas", "Tareas", "view-list-symbolic")
+        self._nav("ia", "IA local", "applications-science-symbolic")
+        self._nav("opencode", "OpenCode", "system-run-symbolic")
+
+        relleno = Gtk.Box()
+        self.rail.pack_start(relleno, True, True, 0)
+
+        self.punto_ollama = Gtk.Label()
+        self.punto_ollama.set_xalign(0)
+        self.punto_opencode = Gtk.Label()
+        self.punto_opencode.set_xalign(0)
+        for lbl in (self.punto_ollama, self.punto_opencode):
+            con_estilo(lbl, "estado")
+            lbl.set_margin_start(4)
+            self.rail.pack_start(lbl, False, False, 4)
+        nota = etiqueta("Tareas y terminales, aquí.\nNada sale del equipo.", "rail-nota")
+        self.rail.pack_start(nota, False, False, 18)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(140)
+        self.stack.add_named(self._vista_terminal(), "terminal")
+        self.stack.add_named(self._vista_tareas(), "tareas")
+        self.stack.add_named(self._vista_ia(), "ia")
+        self.stack.add_named(self._vista_opencode(), "opencode")
+
+        self.overlay = Gtk.Overlay()
+        self.overlay.add(self.stack)
+        self.boton_salir = Gtk.Button(label="  Salir · Ctrl+Shift+F  ")
+        self.boton_salir.set_halign(Gtk.Align.END)
+        self.boton_salir.set_valign(Gtk.Align.START)
+        self.boton_salir.set_margin_top(10)
+        self.boton_salir.set_margin_end(12)
+        self.boton_salir.set_no_show_all(True)
+        con_estilo(self.boton_salir, "salir")
+        self.boton_salir.connect("clicked", lambda *_: self.alternar_completo(False))
+        self.overlay.add_overlay(self.boton_salir)
+
+        self.aviso = Gtk.Label(label="")
+        self.aviso.set_xalign(0)
+        self.aviso.set_margin_start(16)
+        self.aviso.set_margin_end(16)
+        self.aviso.set_margin_top(6)
+        self.aviso.set_margin_bottom(6)
+        con_estilo(self.aviso, "aviso")
+        self.aviso_reveal = Gtk.Revealer()
+        self.aviso_reveal.add(self.aviso)
+        self.aviso_reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
+
+        derecha = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        derecha.pack_start(self.overlay, True, True, 0)
+        derecha.pack_start(self.aviso_reveal, False, False, 0)
+
+        caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        caja.pack_start(self.rail, False, False, 0)
+        caja.pack_start(derecha, True, True, 0)
+        self.add(caja)
+        self.show_all()
+        self.aviso_reveal.set_reveal_child(False)
+        self.boton_salir.hide()
+
+    def _nav(self, clave: str, texto: str, icono: str):
+        caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+        img = Gtk.Image.new_from_icon_name(icono, Gtk.IconSize.BUTTON)
+        img.set_pixel_size(18)
+        caja.pack_start(img, False, False, 0)
+        caja.pack_start(Gtk.Label(label=texto), False, False, 0)
+        caja.set_halign(Gtk.Align.START)
+        boton = Gtk.Button()
+        boton.add(caja)
+        boton.set_relief(Gtk.ReliefStyle.NONE)
+        boton.set_margin_start(10)
+        boton.set_margin_end(10)
+        boton.set_margin_top(2)
+        boton.set_margin_bottom(2)
+        con_estilo(boton, "nav")
+        boton.connect("clicked", lambda *_: self.ir(clave))
+        self.rail.pack_start(boton, False, False, 0)
+        self.botones_nav[clave] = boton
+
+    def ir(self, vista: str):
+        if vista not in {"terminal", "tareas", "ia", "opencode"}:
+            return
+        self.vista = vista
+        self.stack.set_visible_child_name(vista)
+        self.hb.set_subtitle({"terminal": "Terminal", "tareas": "Tareas",
+                              "ia": "IA local", "opencode": "OpenCode"}[vista])
+        for clave, boton in self.botones_nav.items():
+            contexto = boton.get_style_context()
+            if clave == vista:
+                contexto.add_class("activo")
+            else:
+                contexto.remove_class("activo")
+        if vista == "tareas":
+            self.recargar_tareas()
+        elif vista == "ia":
+            self.cargar_modelos()
+        elif vista == "opencode":
+            self.cargar_sesiones()
+        elif vista == "terminal":
+            self._enfocar_terminal()
+
+    # ── terminal ─────────────────────────────────────────────
+    def _vista_terminal(self) -> Gtk.Widget:
+        self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
+        self.notebook.set_show_border(False)
+        con_estilo(self.notebook, "terminales")
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        caja.pack_start(self.notebook, True, True, 0)
+        return caja
+
+    def nueva_terminal(self, titulo: str = "Shell", cwd: str | None = None,
+                       argv: list[str] | None = None):
+        cwd = cwd if cwd and os.path.isdir(cwd) else str(CASA)
+        if argv is None:
+            argv = [os.environ.get("SHELL") or "/bin/bash"]
+        term = Vte.Terminal()
+        term.set_font(Pango.FontDescription("JetBrains Mono 11"))
+        term.set_scrollback_lines(12000)
+        term.set_cursor_blink_mode(Vte.CursorBlinkMode.ON)
+        term.set_cursor_shape(Vte.CursorShape.IBEAM)
+        fg = Gdk.RGBA(); fg.parse("#e8ddc9")
+        bg = Gdk.RGBA(); bg.parse("#17110e")
+        paleta = []
+        for color in COLORES_TERMINAL:
+            c = Gdk.RGBA(); c.parse(color); paleta.append(c)
+        term.set_colors(fg, bg, paleta)
+        term.set_color_foreground(fg)
+        term.set_color_background(bg)
+        cursor = Gdk.RGBA(); cursor.parse("#c19a5b")
+        try:
+            term.set_color_cursor(cursor)
+        except Exception:
+            pass
+
+        entorno = dict(os.environ)
+        entorno["TERM"] = "xterm-256color"
+        entorno["COLORTERM"] = "truecolor"
+        ruta = f"{CASA}/.opencode/bin"
+        if ruta not in entorno.get("PATH", ""):
+            entorno["PATH"] = ruta + ":" + entorno.get("PATH", "")
+        envv = [f"{k}={v}" for k, v in entorno.items()]
+        try:
+            term.spawn_async(Vte.PtyFlags.DEFAULT, cwd, argv, envv,
+                             GLib.SpawnFlags.DEFAULT, None, None, -1, None, None, None)
+        except Exception as error:
+            self.avisar(f"No pude abrir la terminal: {error}", malo=True)
+            return
+
+        caja_tab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        etiqueta_tab = Gtk.Label(label=titulo)
+        caja_tab.pack_start(etiqueta_tab, False, False, 0)
+        cerrar = Gtk.Button()
+        cerrar.set_image(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+        cerrar.set_relief(Gtk.ReliefStyle.NONE)
+        cerrar.set_tooltip_text("Cerrar terminal")
+        con_estilo(cerrar, "cerrar-tab")
+        caja_tab.pack_end(cerrar, False, False, 0)
+        caja_tab.show_all()
+        pagina = self.notebook.append_page(term, caja_tab)
+        registro = {"term": term, "caja": caja_tab, "etiqueta": etiqueta_tab,
+                    "titulo": titulo, "pagina": pagina, "viva": True}
+        self.terminales.append(registro)
+        cerrar.connect("clicked", lambda *_: self.cerrar_terminal(registro))
+        term.connect("child-exited", lambda *_: self._terminal_terminada(registro))
+        term.show()
+        self.notebook.set_current_page(pagina)
+        term.grab_focus()
+        if self.completo:
+            self.notebook.set_show_tabs(False)
+        return registro
+
+    def _terminal_terminada(self, registro):
+        registro["viva"] = False
+        etiqueta = registro["etiqueta"]
+        if "terminada" not in etiqueta.get_text():
+            etiqueta.set_text(etiqueta.get_text() + " · terminada")
+            con_estilo(etiqueta, "terminada")
+
+    def cerrar_terminal(self, registro):
+        if registro not in self.terminales:
+            return
+        indice = self.notebook.page_num(registro["term"])
+        if indice >= 0:
+            self.notebook.remove_page(indice)
+        registro["term"].destroy()
+        self.terminales.remove(registro)
+        if not self.terminales:
+            if self.completo:
+                self.alternar_completo(False)
+        else:
+            self._enfocar_terminal()
+
+    def _terminal_actual(self):
+        indice = self.notebook.get_current_page()
+        if indice < 0:
+            return None
+        for registro in self.terminales:
+            if self.notebook.page_num(registro["term"]) == indice:
+                return registro
+        return None
+
+    def _enfocar_terminal(self):
+        if not self.terminales:
+            return
+        indice = self.notebook.get_current_page()
+        if indice < 0:
+            self.notebook.set_current_page(0)
+        actual = self._terminal_actual()
+        if actual:
+            actual["term"].grab_focus()
+
+    def alternar_completo(self, estado: bool | None = None):
+        nuevo = (not self.completo) if estado is None else bool(estado)
+        if nuevo and not self.terminales:
+            self.nueva_terminal()
+        self.completo = nuevo
+        if nuevo:
+            self.ir("terminal")
+            self.rail.hide()
+            self.hb.hide()
+            self.notebook.set_show_tabs(False)
+            self.boton_salir.show()
+            self.fullscreen()
+            GLib.idle_add(self._enfocar_terminal)
+        else:
+            self.unfullscreen()
+            self.boton_salir.hide()
+            self.rail.show_all()
+            self.hb.show_all()
+            self.notebook.set_show_tabs(True)
+            GLib.timeout_add(80, self._enfocar_terminal)
+
+    def _tecla(self, _widget, evento):
+        ctrl = bool(evento.state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(evento.state & Gdk.ModifierType.MOD1_MASK)
+        shift = bool(evento.state & Gdk.ModifierType.SHIFT_MASK)
+        tecla = Gdk.keyval_name(evento.keyval) or ""
+        if tecla == "F11" or (ctrl and shift and tecla.lower() == "f"):
+            self.alternar_completo()
+            return True
+        if ctrl and shift and tecla.lower() == "t":
+            self.ir("terminal")
+            self.nueva_terminal()
+            return True
+        if ctrl and shift and tecla.lower() == "w":
+            actual = self._terminal_actual()
+            if actual:
+                self.cerrar_terminal(actual)
+            return True
+        if ctrl and tecla in ("Page_Up", "Page_Down"):
+            paginas = self.notebook.get_n_pages()
+            if paginas:
+                actual = self.notebook.get_current_page()
+                self.notebook.set_current_page((actual + (1 if tecla == "Page_Down" else -1)) % paginas)
+                self._enfocar_terminal()
+            return True
+        if alt and tecla in ("1", "2", "3", "4"):
+            self.ir({"1": "terminal", "2": "tareas", "3": "ia", "4": "opencode"}[tecla])
+            return True
+        if alt and tecla in ("Left", "Right"):
+            paginas = self.notebook.get_n_pages()
+            if paginas and self.vista == "terminal":
+                actual = self.notebook.get_current_page()
+                self.notebook.set_current_page((actual + (1 if tecla == "Right" else -1)) % paginas)
+                self._enfocar_terminal()
+                return True
+        return False
+
+    # ── tareas ───────────────────────────────────────────────
+    def _vista_tareas(self) -> Gtk.Widget:
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        caja.set_margin_start(26)
+        caja.set_margin_end(26)
+        caja.set_margin_top(20)
+        caja.set_margin_bottom(18)
+
+        cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.tareas_resumen = Gtk.Label()
+        self.tareas_resumen.set_xalign(0)
+        con_estilo(self.tareas_resumen, "resumen")
+        cab.pack_start(self.tareas_resumen, True, True, 0)
+        self.ver_hechas = Gtk.CheckButton(label="Ver hechas")
+        self.ver_hechas.connect("toggled", lambda *_: self.recargar_tareas())
+        cab.pack_end(self.ver_hechas, False, False, 0)
+        caja.pack_start(cab, False, False, 0)
+
+        self.barra_total = Gtk.ProgressBar()
+        self.barra_total.set_show_text(False)
+        con_estilo(self.barra_total, "barra")
+        caja.pack_start(self.barra_total, False, False, 0)
+
+        composer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.entrada_tarea = Gtk.Entry()
+        self.entrada_tarea.set_placeholder_text("¿Qué hay que hacer?")
+        self.entrada_tarea.set_hexpand(True)
+        self.entrada_tarea.connect("activate", lambda *_: self.crear_tarea())
+        self.entrada_tarea.connect("focus-in-event", self._recordar_editable)
+        con_estilo(self.entrada_tarea, "entrada")
+        composer.pack_start(self.entrada_tarea, True, True, 0)
+        mic = icono_boton("audio-input-microphone-symbolic", "Dictar esta tarea")
+        mic.connect("clicked", lambda *_: self.alternar_dictado(self.entrada_tarea))
+        composer.pack_start(mic, False, False, 0)
+        detalles = icono_boton("list-add-symbolic", "Nueva tarea con proyecto y nota")
+        detalles.connect("clicked", lambda *_: self.dialogo_tarea(None))
+        composer.pack_start(detalles, False, False, 0)
+        anadir = Gtk.Button(label="Añadir")
+        con_estilo(anadir, "primario")
+        anadir.connect("clicked", lambda *_: self.crear_tarea())
+        composer.pack_start(anadir, False, False, 0)
+        caja.pack_start(composer, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self.lista_tareas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroll.add(self.lista_tareas)
+        caja.pack_start(scroll, True, True, 0)
+
+        self.vacio_tareas = etiqueta("Nada pendiente. Escribe arriba o dicta lo siguiente.", "vacio")
+        self.vacio_tareas.set_xalign(0.5)
+        caja.pack_start(self.vacio_tareas, False, False, 0)
+        return caja
+
+    def crear_tarea(self):
+        titulo = self.entrada_tarea.get_text().strip()
+        if not titulo:
+            return
+        tarea = normalizar_tarea({"titulo": titulo})
+        tarea["id"] = "ta" + uuid.uuid4().hex[:6]
+        self.tareas.insert(0, tarea)
+        guardar_tareas(self.tareas)
+        self.entrada_tarea.set_text("")
+        self.recargar_tareas()
+        self.avisar("Anotado.")
+
+    def recargar_tareas(self):
+        if not hasattr(self, "lista_tareas"):
+            return
+        for hijo in self.lista_tareas.get_children():
+            hijo.destroy()
+        abiertas = [t for t in self.tareas if t.get("estado") != "hecha"]
+        hechas = [t for t in self.tareas if t.get("estado") == "hecha"]
+        abiertas.sort(key=lambda t: (t.get("estado") != "curso", -(t.get("actualizada") or 0)))
+        hechas.sort(key=lambda t: -(t.get("actualizada") or 0))
+        visibles = abiertas + (hechas if self.ver_hechas.get_active() else [])
+        for tarea in visibles:
+            self.lista_tareas.pack_start(self._fila_tarea(tarea), False, False, 0)
+        self.lista_tareas.show_all()
+        self.vacio_tareas.set_visible(not visibles)
+        total = len(self.tareas)
+        pct = (len(hechas) / total) if total else 0
+        self.tareas_resumen.set_markup(
+            f"<span size='x-large' weight='bold' foreground='#f4ead8'>{len(abiertas)}</span>"
+            f"<span foreground='#a08a73'>&#160;abierta{'s' if len(abiertas) != 1 else ''}</span>"
+            f"<span foreground='#4a382d'>&#160;&#160;·&#160;&#160;</span>"
+            f"<span size='x-large' weight='bold' foreground='#c19a5b'>{len(hechas)}</span>"
+            f"<span foreground='#a08a73'>&#160;cerrada{'s' if len(hechas) != 1 else ''}</span>")
+        self.barra_total.set_fraction(pct)
+
+    def _fila_tarea(self, tarea: dict) -> Gtk.Widget:
+        fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        con_estilo(fila, "tarjeta")
+        if tarea.get("estado") == "curso":
+            con_estilo(fila, "en-curso")
+
+        check = Gtk.CheckButton()
+        check.set_active(tarea.get("estado") == "hecha")
+        check.set_valign(Gtk.Align.START)
+        check.connect("toggled", lambda boton: self._tachar(tarea, boton.get_active()))
+        fila.pack_start(check, False, False, 0)
+
+        cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        linea = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        titulo = Gtk.Label()
+        titulo.set_xalign(0)
+        titulo.set_line_wrap(True)
+        titulo.set_hexpand(True)
+        texto = escapar(tarea.get("titulo", ""))
+        if tarea.get("estado") == "hecha":
+            titulo.set_markup(f"<span strikethrough='true' foreground='#a08a73'>{texto}</span>")
+        else:
+            titulo.set_markup(f"<span weight='500'>{texto}</span>")
+        con_estilo(titulo, "tarea-titulo")
+        linea.pack_start(titulo, True, True, 0)
+        if tarea.get("proyecto"):
+            chip = Gtk.Label(label=tarea["proyecto"].upper())
+            con_estilo(chip, "chip")
+            chip.set_valign(Gtk.Align.START)
+            linea.pack_end(chip, False, False, 0)
+        editar = icono_boton("document-edit-symbolic", "Editar tarea")
+        editar.connect("clicked", lambda *_: self.dialogo_tarea(tarea))
+        linea.pack_end(editar, False, False, 0)
+        cuerpo.pack_start(linea, False, False, 0)
+
+        if tarea.get("nota"):
+            nota = Gtk.Label(label=tarea["nota"])
+            nota.set_xalign(0)
+            nota.set_line_wrap(True)
+            con_estilo(nota, "nota")
+            cuerpo.pack_start(nota, False, False, 0)
+
+        pasos = tarea.get("pasos") or []
+        if pasos:
+            caja_pasos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            for indice, paso in enumerate(pasos):
+                fila_paso = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+                chk = Gtk.CheckButton()
+                chk.set_active(bool(paso.get("hecho")))
+                chk.connect("toggled", lambda b, i=indice: self._tachar_paso(tarea, i, b.get_active()))
+                texto_paso = Gtk.Label()
+                texto_paso.set_xalign(0)
+                texto_paso.set_line_wrap(True)
+                if paso.get("hecho"):
+                    texto_paso.set_markup(f"<span strikethrough='true' foreground='#8f7a63'>{escapar(paso.get('texto',''))}</span>")
+                else:
+                    texto_paso.set_markup(f"<span foreground='#c7b9a6'>{escapar(paso.get('texto',''))}</span>")
+                fila_paso.pack_start(chk, False, False, 0)
+                fila_paso.pack_start(texto_paso, True, True, 0)
+                caja_pasos.pack_start(fila_paso, False, False, 0)
+            cuerpo.pack_start(caja_pasos, False, False, 2)
+            hechos = sum(1 for p in pasos if p.get("hecho"))
+            linea_pasos = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            barra = Gtk.ProgressBar()
+            barra.set_fraction(hechos / len(pasos))
+            barra.set_show_text(False)
+            barra.set_hexpand(True)
+            con_estilo(barra, "barra")
+            linea_pasos.pack_start(barra, True, True, 0)
+            contador = etiqueta(f"{hechos}/{len(pasos)}", "contador")
+            linea_pasos.pack_end(contador, False, False, 0)
+            cuerpo.pack_start(linea_pasos, False, False, 0)
+        fila.pack_start(cuerpo, True, True, 0)
+        return fila
+
+    def _tachar_paso(self, tarea: dict, indice: int, hecho: bool):
+        try:
+            tarea["pasos"][indice]["hecho"] = bool(hecho)
+            tarea["actualizada"] = ahora()
+            guardar_tareas(self.tareas)
+            self.recargar_tareas()
+        except (IndexError, KeyError):
+            pass
+
+    def _tachar(self, tarea: dict, hecha: bool):
+        tarea["estado"] = "hecha" if hecha else "pendiente"
+        tarea["hecha_en"] = ahora() if hecha else None
+        tarea["actualizada"] = ahora()
+        guardar_tareas(self.tareas)
+        self.recargar_tareas()
+
+    def dialogo_tarea(self, tarea: dict | None):
+        dialogo = Gtk.Dialog(title="Editar tarea" if tarea else "Nueva tarea",
+                             transient_for=self, modal=True)
+        dialogo.set_default_size(540, 520)
+        dialogo.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        guardar = dialogo.add_button("Guardar", Gtk.ResponseType.OK)
+        caja = dialogo.get_content_area()
+        caja.set_spacing(9)
+        caja.set_margin_start(18)
+        caja.set_margin_end(18)
+        caja.set_margin_top(14)
+        caja.set_margin_bottom(10)
+
+        def campo(rotulo, valor=""):
+            lbl = etiqueta(rotulo, "rotulo")
+            caja.pack_start(lbl, False, False, 0)
+            entrada = Gtk.Entry()
+            entrada.set_text(valor)
+            entrada.connect("focus-in-event", self._recordar_editable)
+            caja.pack_start(entrada, False, False, 0)
+            return entrada
+
+        titulo = campo("Título", tarea.get("titulo", "") if tarea else "")
+        proyecto = campo("Proyecto", tarea.get("proyecto", "") if tarea else "")
+        lbl_nota = etiqueta("Nota", "rotulo")
+        caja.pack_start(lbl_nota, False, False, 0)
+        nota = Gtk.TextView()
+        nota.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        nota.set_size_request(-1, 64)
+        if tarea:
+            nota.get_buffer().set_text(tarea.get("nota", ""))
+        nota.connect("focus-in-event", self._recordar_editable)
+        marco = Gtk.Frame()
+        marco.add(nota)
+        caja.pack_start(marco, False, False, 0)
+
+        caja.pack_start(etiqueta("Pasos", "rotulo"), False, False, 4)
+        caja_pasos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        caja.pack_start(caja_pasos, False, False, 0)
+        filas_pasos: list[dict] = []
+
+        def anadir_fila(texto="", hecho=False):
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            check = Gtk.CheckButton()
+            check.set_active(hecho)
+            entrada = Gtk.Entry()
+            entrada.set_text(texto)
+            entrada.set_hexpand(True)
+            quitar = icono_boton("edit-delete-symbolic", "Quitar paso")
+            fila.pack_start(check, False, False, 0)
+            fila.pack_start(entrada, True, True, 0)
+            fila.pack_end(quitar, False, False, 0)
+            caja_pasos.pack_start(fila, False, False, 0)
+            fila.show_all()
+            registro = {"fila": fila, "check": check, "entrada": entrada}
+            filas_pasos.append(registro)
+            quitar.connect("clicked", lambda *_: (caja_pasos.remove(fila), filas_pasos.remove(registro)))
+
+        for paso in (tarea.get("pasos") or []) if tarea else []:
+            anadir_fila(paso.get("texto", ""), bool(paso.get("hecho")))
+
+        nuevo_paso = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        entrada_paso = Gtk.Entry()
+        entrada_paso.set_placeholder_text("Nuevo paso…")
+        boton_paso = Gtk.Button(label="+")
+        boton_paso.set_tooltip_text("Añadir paso")
+        nuevo_paso.pack_start(entrada_paso, True, True, 0)
+        nuevo_paso.pack_start(boton_paso, False, False, 0)
+        caja.pack_start(nuevo_paso, False, False, 0)
+
+        def agregar_paso(*_):
+            texto = entrada_paso.get_text().strip()
+            if texto:
+                anadir_fila(texto)
+                entrada_paso.set_text("")
+        boton_paso.connect("clicked", agregar_paso)
+        entrada_paso.connect("activate", agregar_paso)
+
+        def validar(*_):
+            guardar.set_sensitive(bool(titulo.get_text().strip()))
+        titulo.connect("changed", validar)
+        validar()
+
+        if tarea:
+            borrar = dialogo.add_button("Borrar", Gtk.ResponseType.REJECT)
+            con_estilo(borrar, "peligro")
+
+        caja.show_all()
+        respuesta = dialogo.run()
+        if respuesta == Gtk.ResponseType.REJECT and tarea:
+            confirmar = Gtk.MessageDialog(transient_for=dialogo, modal=True,
+                                          message_type=Gtk.MessageType.QUESTION,
+                                          buttons=Gtk.ButtonsType.YES_NO,
+                                          text=f"¿Borrar «{tarea.get('titulo')}»?")
+            if confirmar.run() == Gtk.ResponseType.YES:
+                self.tareas = [t for t in self.tareas if t.get("id") != tarea.get("id")]
+                guardar_tareas(self.tareas)
+                self.recargar_tareas()
+                self.avisar("Tarea borrada.")
+            confirmar.destroy()
+        elif respuesta == Gtk.ResponseType.OK:
+            datos = {
+                "titulo": titulo.get_text().strip(),
+                "proyecto": proyecto.get_text().strip(),
+                "nota": nota.get_buffer().get_text(
+                    nota.get_buffer().get_start_iter(),
+                    nota.get_buffer().get_end_iter(), True).strip(),
+                "pasos": [{"texto": f["entrada"].get_text().strip(), "hecho": f["check"].get_active()}
+                          for f in filas_pasos if f["entrada"].get_text().strip()],
+            }
+            if not datos["titulo"]:
+                self.avisar("La tarea necesita un título.", malo=True)
+            else:
+                if tarea:
+                    tarea.update(normalizar_tarea(datos, tarea))
+                else:
+                    nueva = normalizar_tarea(datos)
+                    nueva["id"] = "ta" + uuid.uuid4().hex[:6]
+                    self.tareas.insert(0, nueva)
+                guardar_tareas(self.tareas)
+                self.recargar_tareas()
+                self.avisar("Guardado.")
+        dialogo.destroy()
+
+    # ── IA ──────────────────────────────────────────────────
+    def _vista_ia(self) -> Gtk.Widget:
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caja.set_margin_start(24)
+        caja.set_margin_end(24)
+        caja.set_margin_top(16)
+        caja.set_margin_bottom(16)
+
+        barra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        barra.pack_start(etiqueta("Modelo local", "rotulo"), False, False, 0)
+        self.combo_modelos = Gtk.ComboBoxText()
+        self.combo_modelos.set_size_request(300, -1)
+        barra.pack_start(self.combo_modelos, False, False, 0)
+        refrescar = icono_boton("view-refresh-symbolic", "Recargar modelos")
+        refrescar.connect("clicked", lambda *_: self.cargar_modelos())
+        barra.pack_start(refrescar, False, False, 0)
+        limpiar = Gtk.Button(label="Limpiar")
+        limpiar.connect("clicked", lambda *_: self.limpiar_ia())
+        barra.pack_end(limpiar, False, False, 0)
+        self.ia_estado = etiqueta("", "contador")
+        barra.pack_end(self.ia_estado, False, False, 0)
+        caja.pack_start(barra, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self.ia_texto = Gtk.TextView()
+        self.ia_texto.set_editable(False)
+        self.ia_texto.set_cursor_visible(False)
+        self.ia_texto.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.ia_texto.set_left_margin(10)
+        self.ia_texto.set_right_margin(10)
+        self.ia_texto.set_top_margin(8)
+        self.ia_texto.set_bottom_margin(8)
+        self.ia_buffer = self.ia_texto.get_buffer()
+        self.ia_buffer.create_tag("quien", foreground="#c19a5b", weight=Pango.Weight.BOLD)
+        self.ia_buffer.create_tag("texto", foreground="#efe3d0")
+        self.ia_buffer.create_tag("tenue", foreground="#a08a73")
+        con_estilo(self.ia_texto, "chat")
+        scroll.add(self.ia_texto)
+        caja.pack_start(scroll, True, True, 0)
+        self.ia_mostrar_vacio()
+
+        acciones = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.boton_ia_tareas = Gtk.Button(label="Añadir viñetas como tareas")
+        self.boton_ia_tareas.set_no_show_all(True)
+        self.boton_ia_tareas.connect("clicked", lambda *_: self.tareas_desde_ia())
+        acciones.pack_start(self.boton_ia_tareas, False, False, 0)
+        caja.pack_start(acciones, False, False, 0)
+
+        compose = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.ia_entrada = Gtk.Entry()
+        self.ia_entrada.set_placeholder_text("Escribe o dicta… (Enter envía)")
+        self.ia_entrada.set_hexpand(True)
+        self.ia_entrada.connect("focus-in-event", self._recordar_editable)
+        self.ia_entrada.connect("activate", lambda *_: self.enviar_ia())
+        con_estilo(self.ia_entrada, "entrada")
+        compose.pack_start(self.ia_entrada, True, True, 0)
+        mic = icono_boton("audio-input-microphone-symbolic", "Dictar mensaje")
+        mic.connect("clicked", lambda *_: self.alternar_dictado(self.ia_entrada))
+        compose.pack_start(mic, False, False, 0)
+        enviar = Gtk.Button(label="Enviar")
+        con_estilo(enviar, "primario")
+        enviar.connect("clicked", lambda *_: self.enviar_ia())
+        compose.pack_start(enviar, False, False, 0)
+        caja.pack_start(compose, False, False, 0)
+        return caja
+
+    def ia_mostrar_vacio(self):
+        self.ia_buffer.set_text("")
+        self.ia_buffer.insert_with_tags_by_name(self.ia_buffer.get_end_iter(), "Pregúntale lo que sea\n", "quien")
+        self.ia_buffer.insert_with_tags_by_name(
+            self.ia_buffer.get_end_iter(),
+            "Corre en tu equipo con Ollama. Si responde con viñetas, puedes convertirlas en tareas.\n", "tenue")
+
+    def ia_insertar(self, texto: str, tag: str):
+        self.ia_buffer.insert_with_tags_by_name(self.ia_buffer.get_end_iter(), texto, tag)
+        final = self.ia_buffer.get_end_iter()
+        self.ia_texto.scroll_to_iter(final, 0.0, False, 0, 0)
+
+    def limpiar_ia(self):
+        self.historial_ia.clear()
+        self.ia_actual = ""
+        self.boton_ia_tareas.hide()
+        self.ia_mostrar_vacio()
+
+    def cargar_modelos(self):
+        def trabajo():
+            modelos = modelos_ollama()
+            GLib.idle_add(self._pintar_modelos, modelos)
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _pintar_modelos(self, modelos):
+        actual = self.combo_modelos.get_active_text()
+        self.combo_modelos.remove_all()
+        for modelo in modelos:
+            self.combo_modelos.append_text(modelo)
+        if modelos:
+            if actual in modelos:
+                self.combo_modelos.set_active(modelos.index(actual))
+            else:
+                self.combo_modelos.set_active(0)
+            self.ia_estado.set_text(f"Ollama · {len(modelos)} modelo{'s' if len(modelos) != 1 else ''}")
+        else:
+            self.combo_modelos.append_text("Sin modelos")
+            self.combo_modelos.set_active(0)
+            self.ia_estado.set_text("Ollama no responde")
+        return False
+
+    def enviar_ia(self):
+        texto = self.ia_entrada.get_text().strip()
+        if not texto:
+            return
+        modelo = self.combo_modelos.get_active_text()
+        if not modelo or modelo == "Sin modelos":
+            self.avisar("No hay modelos locales. Arranca Ollama y recarga.", malo=True)
+            return
+        self.ia_entrada.set_text("")
+        self.historial_ia.append({"rol": "yo", "texto": texto})
+        self.ia_insertar("\nTú\n", "quien")
+        self.ia_insertar(texto + "\n", "texto")
+        self.ia_insertar("Timón\n", "quien")
+        self.ia_actual = ""
+        self.boton_ia_tareas.hide()
+        self.ia_estado.set_text("Pensando…")
+        historial = self.historial_ia[-12:]
+        threading.Thread(target=self._hilo_ia, args=(modelo, historial), daemon=True).start()
+
+    def _hilo_ia(self, modelo: str, historial: list[dict]):
+        mensajes = [{"role": "system", "content": SISTEMA_IA}]
+        for turno in historial:
+            mensajes.append({"role": "assistant" if turno["rol"] == "ia" else "user",
+                             "content": turno["texto"]})
+        datos = json.dumps({"model": modelo, "messages": mensajes, "stream": True,
+                            "options": {"temperature": 0.4}}).encode("utf-8")
+        peticion = urllib.request.Request(OLLAMA + "/api/chat", data=datos,
+                                          headers={"Content-Type": "application/json"},
+                                          method="POST")
+        acumulado = []
+        try:
+            with urllib.request.urlopen(peticion, timeout=180) as respuesta:
+                for linea in respuesta:
+                    linea = linea.strip()
+                    if not linea:
+                        continue
+                    try:
+                        trozo = json.loads(linea.decode("utf-8"))
+                    except Exception:
+                        continue
+                    texto = (trozo.get("message") or {}).get("content") or ""
+                    if texto:
+                        acumulado.append(texto)
+                        GLib.idle_add(self._ia_trozo, texto)
+                    if trozo.get("done"):
+                        break
+            final = "".join(acumulado).strip() or "No obtuve respuesta."
+            GLib.idle_add(self._ia_fin, final)
+        except Exception as error:
+            GLib.idle_add(self._ia_fin, f"No pude hablar con Ollama: {error}", True)
+
+    def _ia_trozo(self, texto):
+        self.ia_insertar(texto, "texto")
+        self.ia_actual += texto
+        return False
+
+    def _ia_fin(self, final, error=False):
+        if error:
+            self.ia_insertar("\n" + final + "\n", "tenue")
+            self.ia_estado.set_text("Ollama no responde")
+        else:
+            if not self.ia_actual:
+                self.ia_insertar(final, "texto")
+            self.historial_ia.append({"rol": "ia", "texto": final})
+            self.ia_actual = final
+            viñetas = [l[2:].strip() for l in final.splitlines()
+                       if re.match(r"^\s*[-*•]\s+", l)]
+            if len(viñetas) >= 2:
+                self.boton_ia_tareas.set_label(f"Añadir {len(viñetas)} tareas")
+                self.boton_ia_tareas.show()
+            self.ia_estado.set_text("Listo · 127.0.0.1")
+        self.ia_insertar("\n", "texto")
+        return False
+
+    def tareas_desde_ia(self):
+        viñetas = [l[2:].strip() for l in self.ia_actual.splitlines()
+                   if re.match(r"^\s*[-*•]\s+", l)]
+        if not viñetas:
+            return
+        for titulo in viñetas:
+            tarea = normalizar_tarea({"titulo": titulo, "proyecto": "IA"})
+            tarea["id"] = "ta" + uuid.uuid4().hex[:6]
+            self.tareas.insert(0, tarea)
+        guardar_tareas(self.tareas)
+        self.recargar_tareas()
+        self.boton_ia_tareas.hide()
+        self.avisar(f"{len(viñetas)} tareas añadidas.")
+
+    # ── OpenCode ────────────────────────────────────────────
+    def _vista_opencode(self) -> Gtk.Widget:
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caja.set_margin_start(24)
+        caja.set_margin_end(24)
+        caja.set_margin_top(16)
+        caja.set_margin_bottom(16)
+        barra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        barra.pack_start(etiqueta("Sesiones de OpenCode", "resumen"), True, True, 0)
+        refrescar = icono_boton("view-refresh-symbolic", "Recargar sesiones")
+        refrescar.connect("clicked", lambda *_: self.cargar_sesiones())
+        barra.pack_end(refrescar, False, False, 0)
+        nueva = Gtk.Button(label="Nueva sesión")
+        con_estilo(nueva, "primario")
+        nueva.connect("clicked", lambda *_: self._abrir_terminal_opencode(None))
+        barra.pack_end(nueva, False, False, 0)
+        caja.pack_start(barra, False, False, 0)
+        self.opencode_estado = etiqueta("Leyendo sesiones…", "contador")
+        caja.pack_start(self.opencode_estado, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self.lista_sesiones = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroll.add(self.lista_sesiones)
+        caja.pack_start(scroll, True, True, 0)
+        return caja
+
+    def cargar_sesiones(self):
+        if not hasattr(self, "lista_sesiones"):
+            return
+        self.opencode_estado.set_text("Leyendo sesiones…")
+
+        def trabajo():
+            ok, sesiones, error = sesiones_opencode()
+            GLib.idle_add(self._pintar_sesiones, ok, sesiones, error)
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _pintar_sesiones(self, ok, sesiones, error):
+        for hijo in self.lista_sesiones.get_children():
+            hijo.destroy()
+        if not ok:
+            self.opencode_estado.set_text(error)
+            return False
+        self.opencode_estado.set_text(f"{len(sesiones)} sesiones")
+        for sesion in sesiones:
+            fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            con_estilo(fila, "tarjeta")
+            cuerpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            titulo = Gtk.Label()
+            titulo.set_xalign(0)
+            titulo.set_line_wrap(True)
+            titulo.set_markup(f"<span weight='500'>{escapar(sesion['titulo'])}</span>")
+            cuerpo.pack_start(titulo, False, False, 0)
+            carpeta = (sesion.get("carpeta") or "").replace(str(CASA), "~")
+            meta = etiqueta(f"{carpeta}   ·   {relativo(sesion.get('actualizada', 0))}"
+                            + ("   ·   trabajando" if sesion.get("ocupada") else ""), "nota")
+            cuerpo.pack_start(meta, False, False, 0)
+            fila.pack_start(cuerpo, True, True, 0)
+            abrir = Gtk.Button(label="Abrir")
+            abrir.connect("clicked", lambda _b, s=sesion: self._abrir_terminal_opencode(s))
+            fila.pack_end(abrir, False, False, 0)
+            self.lista_sesiones.pack_start(fila, False, False, 0)
+        self.lista_sesiones.show_all()
+        return False
+
+    def _abrir_terminal_opencode(self, sesion: dict | None):
+        self.ir("terminal")
+        if sesion:
+            argv = [str(OPENCODE_BIN), "--session", sesion["id"]]
+            if not OPENCODE_BIN.exists():
+                argv = ["opencode", "--session", sesion["id"]]
+            self.nueva_terminal(sesion["titulo"][:28], sesion.get("carpeta") or str(CASA), argv)
+        else:
+            argv = [str(OPENCODE_BIN)] if OPENCODE_BIN.exists() else ["opencode"]
+            self.nueva_terminal("OpenCode", str(CASA), argv)
+
+    # ── estado y avisos ─────────────────────────────────────
+    def _actualizar_estado(self):
+        def trabajo():
+            ollama = ollama_vivo()
+            ok, _, _ = sesiones_opencode()
+            GLib.idle_add(self._pintar_estado, ollama, ok)
+        threading.Thread(target=trabajo, daemon=True).start()
+        return True
+
+    def _pintar_estado(self, ollama: bool, opencode: bool):
+        self.punto_ollama.set_markup(
+            f"<span foreground='{'#9dc08b' if ollama else '#d98b72'}'>●</span>  Ollama"
+            f"   <span foreground='#a08a73'>{'listo' if ollama else 'parado'}</span>")
+        self.punto_opencode.set_markup(
+            f"<span foreground='{'#9dc08b' if opencode else '#d98b72'}'>●</span>  OpenCode"
+            f"   <span foreground='#a08a73'>{'listo' if opencode else 'sin respuesta'}</span>")
+        if hasattr(self, "ia_estado") and ollama:
+            self.ia_estado.set_text("Ollama · 127.0.0.1")
+        return False
+
+    def avisar(self, texto: str, malo: bool = False):
+        self._aviso_id += 1
+        ident = self._aviso_id
+        self.aviso.set_text(texto)
+        contexto = self.aviso.get_style_context()
+        if malo:
+            contexto.add_class("malo")
+        else:
+            contexto.remove_class("malo")
+        self.aviso_reveal.set_reveal_child(True)
+
+        def cerrar():
+            if ident == self._aviso_id:
+                self.aviso_reveal.set_reveal_child(False)
+            return False
+        GLib.timeout_add(4200, cerrar)
+
+    # ── dictado local ───────────────────────────────────────
+    def _recordar_editable(self, widget, _evento=None):
+        self.ultimo_editable = widget
+        return False
+
+    def alternar_dictado(self, objetivo=None):
+        if objetivo is not None:
+            self.ultimo_editable = objetivo
+        if self.grabando:
+            self._detener_grabacion()
+            return
+        if not WHISPER.exists():
+            self.avisar("Falta whisper-ctranslate2 en ~/.local/bin.", malo=True)
+            return
+        if shutil.which("pw-record"):
+            orden = ["pw-record", "--rate=16000", "--channels=1", "--format=s16"]
+        elif shutil.which("arecord"):
+            orden = ["arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav"]
+        else:
+            self.avisar("No hay grabador de audio (pw-record o arecord).", malo=True)
+            return
+        DATOS.mkdir(parents=True, exist_ok=True)
+        fd, ruta = tempfile.mkstemp(prefix="voz-", suffix=".wav", dir=DATOS)
+        os.close(fd)
+        self.ruta_grabacion = ruta
+        orden.append(ruta)
+        try:
+            self.proceso_grabacion = subprocess.Popen(
+                orden, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as error:
+            self.avisar(f"No pude abrir el micrófono: {error}", malo=True)
+            return
+        self.grabando = True
+        self.mic.get_style_context().add_class("grabando")
+        self.mic.set_image(Gtk.Image.new_from_icon_name("media-playback-stop-symbolic",
+                                                        Gtk.IconSize.BUTTON))
+        self.avisar("Grabando… pulsa el micrófono otra vez para transcribir.")
+        GLib.timeout_add(600, self._comprobar_grabacion)
+
+    def _comprobar_grabacion(self):
+        if self.grabando and self.proceso_grabacion and self.proceso_grabacion.poll() is not None:
+            self.avisar("La grabación se detuvo sola. Revisa el micrófono.", malo=True)
+            self._detener_grabacion(transcribir=False)
+            return False
+        return False
+
+    def _detener_grabacion(self, transcribir: bool = True):
+        proc = self.proceso_grabacion
+        if proc and proc.poll() is None:
+            try:
+                proc.send_signal(signal.SIGINT)
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        self.proceso_grabacion = None
+        self.grabando = False
+        self.mic.get_style_context().remove_class("grabando")
+        self.mic.set_image(Gtk.Image.new_from_icon_name("audio-input-microphone-symbolic",
+                                                        Gtk.IconSize.BUTTON))
+        if transcribir and self.ruta_grabacion and os.path.getsize(self.ruta_grabacion) > 800:
+            self.avisar("Transcribiendo…")
+            threading.Thread(target=self._transcribir,
+                             args=(self.ruta_grabacion,), daemon=True).start()
+        elif transcribir:
+            self.avisar("No se grabó audio.", malo=True)
+        self.ruta_grabacion = ""
+
+    def _parar_grabacion(self, silencioso=False):
+        if self.grabando:
+            self._detener_grabacion(transcribir=False)
+
+    def _transcribir(self, ruta: str):
+        carpeta = Path(ruta).parent
+        orden = [str(WHISPER), ruta, "--model", WHISPER_MODELO, "--language", "es",
+                 "--task", "transcribe", "--output_format", "txt",
+                 "--output_dir", str(carpeta), "--vad_filter", "True",
+                 "--compute_type", "int8",
+                 "--threads", str(max(2, min(8, os.cpu_count() or 4))),
+                 "--initial_prompt", "Kathenix, OpenCode, Timón, Laravel, WhatsApp, Venezuela."]
+        texto = ""
+        try:
+            subprocess.run(orden, capture_output=True, text=True, timeout=240)
+            salida = Path(ruta).with_suffix(".txt")
+            if salida.exists():
+                texto = salida.read_text("utf-8", errors="replace").strip()
+        except Exception as error:
+            GLib.idle_add(self.avisar, f"No pude transcribir: {error}", True)
+            return
+        finally:
+            for ruta_borrar in (ruta, str(Path(ruta).with_suffix(".txt"))):
+                try:
+                    os.unlink(ruta_borrar)
+                except OSError:
+                    pass
+        GLib.idle_add(self._insertar_dictado, texto)
+
+    def _insertar_dictado(self, texto: str):
+        texto = corregir_dictado(texto)
+        if not texto:
+            self.avisar("No se entendió nada en la grabación.", malo=True)
+            return False
+        objetivo = self.ultimo_editable
+        if isinstance(objetivo, Gtk.Entry):
+            posicion = objetivo.get_position()
+            objetivo.insert_text(texto, posicion)
+            objetivo.set_position(posicion + len(texto))
+            objetivo.grab_focus()
+            self.avisar("Insertado.")
+        elif isinstance(objetivo, Gtk.TextView):
+            objetivo.get_buffer().insert_at_cursor(texto)
+            objetivo.grab_focus()
+            self.avisar("Insertado.")
+        else:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(texto, -1)
+            self.avisar("Copiado al portapapeles.")
+        return False
+
+
+class Aplicacion(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=os.environ.get("TIMON_APP_ID", "com.kathenix.timon"),
+                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_activate(self):
+        ventana = self.props.active_window
+        if not ventana:
+            ventana = Ventana(self)
+        ventana.present()
+
+    def do_command_line(self, linea):
+        argumentos = linea.get_arguments()[1:]
+        vista = None
+        if "--vista" in argumentos:
+            try:
+                vista = argumentos[argumentos.index("--vista") + 1]
+            except IndexError:
+                vista = None
+        enfoque = "--enfoque" in argumentos or "--terminal" in argumentos
+        normal = "--normal" in argumentos
+        self.activate()
+        ventana = self.props.active_window
+        if ventana:
+            if vista in {"terminal", "tareas", "ia", "opencode"}:
+                ventana.ir(vista)
+            if enfoque:
+                ventana.alternar_completo(True)
+            elif normal:
+                ventana.alternar_completo(False)
+        return 0
+
+
+def cargar_tema():
+    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+    proveedor = Gtk.CssProvider()
+    css = RAIZ / "timon-gtk.css"
+    if css.exists():
+        proveedor.load_from_path(str(css))
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), proveedor,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def main():
+    cargar_tema()
+    app = Aplicacion()
+    app.run([sys.argv[0]] + sys.argv[1:])
+
+
+if __name__ == "__main__":
+    main()

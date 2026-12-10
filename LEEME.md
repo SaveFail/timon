@@ -1,111 +1,93 @@
 # Timón · guía rápida
 
-## 1. Arrancar
+## 1. Instalar
 
 ```bash
 cd ~/timon
-./run.sh
-```
-
-Abre <http://127.0.0.1:8096>. La primera vez verás una tarea de bienvenida y
-el estado de Ollama y OpenCode abajo a la izquierda.
-
-Para dejarlo siempre encendido, con lanzador y el comando `timon`:
-
-```bash
 ./instalar.sh
 ```
 
-Desde entonces, en cualquier terminal:
+Comprueba GTK3 + VTE, copia las tipografías, deja el comando `timon` y crea los
+lanzadores **Timón** y **Timón terminal**. Si falta algo:
 
 ```bash
-timon            # abre la cabina
-timon terminal   # terminal a pantalla completa
-timon estado     # servicio y memoria
-timon parar      # lo detiene
+sudo apt install python3-gi gir1.2-vte-2.91
 ```
 
-Crea el servicio de usuario `timon.service` (arranca con la sesión y se
-reinicia si falla) y un lanzador **Timón** en el menú de aplicaciones que abre
-la cabina en modo ventana. Logs: `journalctl --user -u timon -f`.
+## 2. Abrir
 
-Para la red local: `./run.sh --host 0.0.0.0`, y desde el móvil
-`http://<ip-del-equipo>:8096`.
+```bash
+timon            # ventana normal
+timon terminal   # terminal a pantalla completa
+```
 
-## 2. Terminales
+Con el lanzador del menú se abre igual. La app no usa navegador.
 
-- **+** abre una pestaña. Puedes ponerle nombre, carpeta y un comando
-  (`htop`, `ssh servidor`, `python3 -i`…). Si dejas el comando vacío, abre tu
-  shell.
-- **Separadas** muestra una terminal cada vez; **Juntas** las pone todas en
-  rejilla. La elección se recuerda.
-- **Compartir** copia el enlace `/ver/<id>`: se abre en otra ventana o en el
-  móvil y se ve en vivo, en solo lectura.
-- **Enfocar** (o `Ctrl+Shift+F`) quita rail, cabecera, pestañas y título: la
-  terminal ocupa la ventana entera. Se sale con el botón flotante o el mismo
-  atajo.
-- Arrastrar el foco a una pestaña y escribir funciona como en cualquier
-  terminal. `Ctrl+Shift+C` / `Ctrl+Shift+V` siguen siendo los del navegador.
+## 3. Terminal
 
-## 3. Tareas
+- `Ctrl+Shift+T` abre otra pestaña. La × de la pestaña la cierra.
+- `Ctrl+PageUp/PageDown` o `Alt+←/→` cambian de pestaña.
+- **Pantalla completa**: `Ctrl+Shift+F` o `F11`. Desaparecen rail, cabecera,
+  pestañas y título. Se sale con el botón flotante «Salir» o el mismo atajo.
+- Los procesos que dejes abiertos se terminan al cerrar la app.
 
-- Escribe y pulsa Enter. El micrófono dicta directamente en el campo.
-- El círculo de la izquierda marca la tarea como hecha (se tacha).
-- **Paso** añade subtareas; el progreso se calcula solo.
-- El reloj la pone **en curso**.
-- El botón **+** junto a Añadir abre una tarea con proyecto y nota; el lápiz
-  edita título, proyecto y nota de una tarea ya creada.
-- La papelera borra (con confirmación).
+## 4. Tareas
 
-## 4. Dictado
-
-El botón **Dictar** de la cabecera (en Tareas y en IA local) abre la barra
-inferior; en el campo de nueva tarea y en el chat hay además su propio micrófono.
-
-- **Navegador**: usa el reconocimiento de Chrome (español, en vivo). Añade
-  comas y puntos según las pausas si la casilla **Puntos** está marcada.
-- **Local**: graba y transcribe con Whisper en el equipo. No sale nada a
-  internet. Necesita `whisper-ctranslate2`; el modelo se cambia con
-  `TIMON_WHISPER_MODELO=medium`.
-- **Corrección** arregla mayúsculas, espacios y marcas conocidas.
-- **Copiar** deja el texto en el portapapeles; **Insertar** lo pone en el
-  último campo en el que estabas.
+- Escribe y pulsa Enter, o el botón **Añadir**.
+- El círculo de la izquierda la marca como hecha; se tacha y pasa a «cerradas».
+- **Ver hechas** muestra también las tareas terminadas.
+- El lápiz abre los detalles: título, proyecto, nota y pasos.
+- Los pasos se marcan desde la propia tarjeta; el progreso se actualiza solo.
+- Todo se guarda en `data/tareas.json`.
 
 ## 5. IA local
 
-La pestaña **IA local** habla con Ollama en `127.0.0.1:11434`. Si está parado:
-
-```bash
-docker start ollama        # si lo tienes en Docker
-# o:  ollama serve
-```
-
-El selector de modelo se llena con lo que tengas (`ollama list`). Las
-respuestas con viñetas muestran **Añadir N tareas**.
+- La pestaña **IA local** usa Ollama en `127.0.0.1:11434`.
+- Si está parado: `docker start ollama` o `ollama serve`.
+- El selector se llena con `ollama list`.
+- Las respuestas con viñetas muestran **Añadir N tareas**.
 
 ## 6. OpenCode
 
-La pestaña **OpenCode** lee las sesiones del servidor que ya usas
-(`127.0.0.1:49374`) con la clave de `~/.config/opencode/service.json`.
+- La pestaña **OpenCode** lee las sesiones de `127.0.0.1:49374` con la clave de
+  `~/.config/opencode/service.json`.
+- **Abrir** crea una pestaña con `opencode --session` en la carpeta de la sesión.
+- **Nueva sesión** abre `opencode` en tu carpeta personal.
 
-- **Abrir aquí**: crea una pestaña con `opencode --session <id>` en la carpeta
-  de la sesión.
-- **Web**: abre la interfaz web de OpenCode en otra ventana.
-- **Nueva sesión**: abre `opencode` a secas.
+## 7. Dictado
 
-## 7. Si algo falla
+- El micrófono de la cabecera, del campo de tareas o de la IA graba con
+  `pw-record`/`arecord`.
+- Pulsa otra vez para detener y transcribir con Whisper.
+- El texto se corrige (marcas, comas, cifras) y se inserta en el último campo
+  que usaste; si no hay campo, se copia al portapapeles.
+- Modelo: `small` por defecto. Se cambia con `TIMON_WHISPER_MODELO=medium timon`.
+
+## 8. Versión web opcional
+
+Para compartir una terminal por enlace o dictar con Google:
+
+```bash
+timon web
+timon web parar
+```
+
+No hace falta para la app nativa.
+
+## 9. Si algo falla
 
 | Síntoma | Causa probable |
 | --- | --- |
-| «Ollama: detenido» | Arranca Ollama; el resto de la cabina sigue funcionando. |
-| «OpenCode: sin clave» | No existe `~/.config/opencode/service.json` o no tiene `password`. |
-| El dictado del navegador no pide permiso | Chrome bloquea el micrófono en `http://` que no sea localhost; usa `127.0.0.1` o el motor local. |
-| Una terminal se queda muda | El proceso terminó: revisa el aviso de la pestaña y ciérrala. |
-| Quiero empezar de cero en tareas | Borra `data/tareas.json` con el servidor parado. |
+| «faltan python3-gi / VTE» | `sudo apt install python3-gi gir1.2-vte-2.91` |
+| «Ollama parado» | Arranca Ollama; el resto sigue funcionando |
+| «OpenCode sin respuesta» | Revisa el servidor y `~/.config/opencode/service.json` |
+| El micrófono no graba | Revisa `pw-record`/`arecord` y los permisos de audio |
+| Quiero empezar de cero en tareas | Cierra la app y borra `data/tareas.json` |
 
-## 8. Desinstalar
+## 10. Desinstalar
 
 ```bash
-systemctl --user disable --now timon
-rm ~/.config/systemd/user/timon.service
+rm ~/.local/bin/timon
+rm ~/.local/share/applications/timon.desktop \
+   ~/.local/share/applications/timon-terminal.desktop
 ```
