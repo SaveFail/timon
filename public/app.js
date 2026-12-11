@@ -38,6 +38,8 @@ const estado = {
   tareasCargadas: false,
   tareaEditando: null,
   opencodeUrl: "",
+  equipos: [],
+  equipoEditando: null,
   enfoque: false,
 };
 
@@ -70,6 +72,7 @@ const VISTAS = {
   tareas: { kicker: "Pendientes, en curso y hechas", titulo: "Tareas" },
   terminales: { kicker: "Varias a la vez · PTY real", titulo: "Terminales" },
   opencode: { kicker: "Tus sesiones, a un clic", titulo: "OpenCode" },
+  equipos: { kicker: "Tus máquinas por SSH", titulo: "Equipos" },
   ia: { kicker: "Ollama · corre en tu equipo", titulo: "IA local" },
 };
 
@@ -89,6 +92,7 @@ function ir(vista) {
   pintarAccionesCabecera();
   if (vista === "terminales") { requestAnimationFrame(ajustarTodo); }
   if (vista === "opencode" && !estado.sesiones.length) cargarSesiones();
+  if (vista === "equipos") cargarEquipos();
   if (vista === "ia") { cargarModelos(); pintarHilo(); }
   if (vista === "tareas") pintarTareas();
 }
@@ -108,6 +112,10 @@ function actualizarKicker() {
     k.textContent = `${vivas} viva${vivas === 1 ? "" : "s"} · ${modo}`;
   } else if (estado.vista === "opencode") {
     k.textContent = estado.sesiones.length ? `${estado.sesiones.length} sesiones` : "sin leer todavía";
+  } else if (estado.vista === "equipos") {
+    k.textContent = estado.equipos.length
+      ? `${estado.equipos.length} equipo${estado.equipos.length === 1 ? "" : "s"}`
+      : "sin equipos todavía";
   } else if (estado.vista === "ia") {
     const modelo = $("#modelo-ia")?.value;
     k.textContent = modelo ? `${modelo} · 127.0.0.1` : "Ollama · 127.0.0.1";
@@ -626,6 +634,67 @@ function pintarPestanas() {
 
 function actualizarVacioTerminales() {
   $("#terminal-vacio").classList.toggle("oculto", estado.terminales.length > 0);
+  $("#teclas-movil")?.classList.toggle("sin-terminal", estado.terminales.length === 0);
+}
+
+const TECLAS_MOVIL = [
+  ["Esc", "\u001b"], ["Tab", "\t"],
+  ["↑", "\u001b[A"], ["↓", "\u001b[B"], ["←", "\u001b[D"], ["→", "\u001b[C"],
+  ["Ctrl+C", "\u0003"], ["Ctrl+D", "\u0004"], ["Ctrl+Z", "\u001a"],
+  ["Ctrl+L", "\u000c"], ["Ctrl+U", "\u0015"],
+  ["|", "|"], ["/", "/"], ["-", "-"], ["_", "_"], ["~", "~"],
+];
+
+function crearTeclasMovil() {
+  const fila = $("#teclas-fila");
+  if (!fila) return;
+  fila.innerHTML = TECLAS_MOVIL.map(([rotulo], i) =>
+    `<button type="button" class="tecla" data-tecla="${i}">${escapar(rotulo)}</button>`).join("");
+}
+
+async function enviarDatosTerminal(datos) {
+  if (!estado.activa || !estado.paneles.get(estado.activa)?.vivo) {
+    avisar("Abre una terminal primero.", "malo");
+    return;
+  }
+  try {
+    await api(`/api/terminales/${estado.activa}/entrada`, { cuerpo: { datos } });
+  } catch (e) {
+    avisar(e.message, "malo");
+  }
+}
+
+function iniciarTeclasMovil() {
+  crearTeclasMovil();
+  $("#teclas-fila")?.addEventListener("click", (e) => {
+    const boton = e.target.closest("[data-tecla]");
+    if (boton) enviarDatosTerminal(TECLAS_MOVIL[Number(boton.dataset.tecla)][1]);
+  });
+  $("#form-comando-movil")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const entrada = $("#comando-movil");
+    const texto = entrada.value;
+    if (!texto.trim()) return;
+    enviarDatosTerminal(texto + "\r");
+    entrada.value = "";
+    entrada.focus();
+  });
+}
+
+function esIOS() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function enStandalone() {
+  return window.navigator.standalone === true
+    || window.matchMedia("(display-mode: standalone)").matches;
+}
+
+function mostrarInstalarIOS() {
+  const caja = $("#instalar-ios");
+  if (!caja || !esIOS() || enStandalone() || leer("instalar-ios-oculto", false)) return;
+  caja.classList.remove("oculto");
 }
 
 async function cerrarTerminal(id) {
@@ -652,6 +721,182 @@ async function compartirTerminal(id) {
   const url = `${location.origin}/ver/${id}`;
   try { await navigator.clipboard.writeText(url); avisar("Enlace copiado. Ábrelo donde quieras."); }
   catch (_) { avisar("Enlace: " + url); }
+}
+
+/* ─────────────────────────── equipos SSH ─────────────────────────── */
+function destinoEquipo(m) {
+  const destino = m.usuario ? `${m.usuario}@${m.host}` : m.host;
+  return Number(m.puerto || 22) === 22 ? destino : `${destino}:${m.puerto}`;
+}
+
+async function cargarEquipos() {
+  try {
+    const datos = await api("/api/equipos");
+    estado.equipos = datos.equipos || [];
+  } catch (e) {
+    avisar("No pude leer los equipos: " + e.message, "malo");
+    estado.equipos = [];
+  }
+  pintarEquipos();
+}
+
+function pintarEquipos() {
+  const lista = $("#lista-equipos");
+  lista.innerHTML = estado.equipos.map(htmlEquipo).join("");
+  $("#equipos-vacio").classList.toggle("oculto", estado.equipos.length > 0);
+  actualizarKicker();
+}
+
+function htmlEquipo(m) {
+  const clave = m.clave ? `<span class="equipo-clave">${escapar(String(m.clave).replace(/^\/home\/[^/]+/, "~"))}</span>` : "";
+  return `
+  <article class="equipo" data-id="${escapar(m.id)}">
+    <div class="equipo-cab">
+      <span class="equipo-nombre">${escapar(m.nombre || m.host)}</span>
+      <span class="equipo-destino">${escapar(destinoEquipo(m))}</span>
+      ${clave}
+    </div>
+    <div class="equipo-acciones">
+      <button class="boton-primario" data-equipo="terminal" data-id="${escapar(m.id)}">Terminal</button>
+      <button class="boton-suave" data-equipo="tmux" data-id="${escapar(m.id)}">Sesiones tmux</button>
+      <span class="crece"></span>
+      <button class="boton-suave" data-equipo="editar" data-id="${escapar(m.id)}">Editar</button>
+      <button class="boton-suave" data-equipo="quitar" data-id="${escapar(m.id)}">Quitar</button>
+    </div>
+    <div class="equipo-tmux" data-tmux="${escapar(m.id)}"></div>
+    <div class="equipo-tmux-crear">
+      <input type="text" data-sesion-input="${escapar(m.id)}" placeholder="Sesión tmux nueva (${escapar(m.nombre || m.host)})" autocapitalize="off" spellcheck="false">
+      <button class="boton-suave" data-equipo="nueva" data-id="${escapar(m.id)}">Abrir tmux</button>
+    </div>
+  </article>`;
+}
+
+async function abrirEquipo(id, sesion = "") {
+  try {
+    const datos = await api(`/api/equipos/${id}/abrir`, { cuerpo: { sesion } });
+    const ficha = datos.terminal;
+    estado.terminales = estado.terminales.filter((t) => t.id !== ficha.id);
+    estado.terminales.push(ficha);
+    crearPanel(ficha, true);
+    activarTerminal(ficha.id);
+    pintarPestanas();
+    actualizarVacioTerminales();
+    ir("terminales");
+    avisar(sesion ? `Entrando en tmux · ${sesion}` : "Abriendo SSH…");
+  } catch (e) {
+    avisar(e.message, "malo");
+  }
+}
+
+async function tmuxEquipo(id) {
+  const caja = $(`[data-tmux="${id}"]`);
+  if (!caja) return;
+  caja.innerHTML = `<p class="equipo-aviso">Consultando sesiones tmux…</p>`;
+  try {
+    const datos = await api(`/api/equipos/${id}/tmux`, { cuerpo: {} });
+    const sesiones = datos.sesiones || [];
+    const aviso = datos.aviso ? `<p class="equipo-aviso">${escapar(datos.aviso)}</p>` : "";
+    if (!sesiones.length) {
+      caja.innerHTML = aviso || `<p class="equipo-aviso">Sin sesiones tmux abiertas. Escribe un nombre abajo para crear una.</p>`;
+      return;
+    }
+    caja.innerHTML = sesiones.map((s) => `
+      <div class="equipo-sesion">
+        <i class="punto ${s.adjunta ? "viva" : ""}"></i>
+        <span class="nombre">${escapar(s.nombre)}</span>
+        <span class="meta">${s.ventanas} ventana${s.ventanas === 1 ? "" : "s"}${s.adjunta ? " · en uso" : ""}</span>
+        <button class="boton-suave" data-equipo="abrir-sesion" data-id="${id}" data-sesion="${escapar(s.nombre)}">Enganchar</button>
+      </div>`).join("");
+  } catch (e) {
+    caja.innerHTML = `<p class="equipo-aviso">${escapar(e.message)}</p>`;
+  }
+}
+
+function nuevoEquipo() {
+  const dialogo = $("#dialogo-equipo");
+  const formulario = $("#form-equipo");
+  formulario.reset();
+  formulario.elements.id.value = "";
+  formulario.elements.puerto.value = "22";
+  $("#equipo-dialogo-titulo").textContent = "Nuevo equipo";
+  $("#equipo-prueba-estado").classList.add("oculto");
+  dialogo.showModal();
+  setTimeout(() => formulario.elements.host.focus(), 50);
+}
+
+function editarEquipo(id) {
+  const equipo = estado.equipos.find((m) => m.id === id);
+  if (!equipo) return;
+  const formulario = $("#form-equipo");
+  formulario.reset();
+  formulario.elements.id.value = equipo.id;
+  formulario.elements.nombre.value = equipo.nombre || "";
+  formulario.elements.host.value = equipo.host || "";
+  formulario.elements.usuario.value = equipo.usuario || "";
+  formulario.elements.puerto.value = equipo.puerto || 22;
+  formulario.elements.clave.value = equipo.clave || "";
+  $("#equipo-dialogo-titulo").textContent = "Editar equipo";
+  $("#equipo-prueba-estado").classList.add("oculto");
+  $("#dialogo-equipo").showModal();
+}
+
+async function probarEquipo() {
+  const formulario = $("#form-equipo");
+  const datos = new FormData(formulario);
+  const estadoPrueba = $("#equipo-prueba-estado");
+  estadoPrueba.className = "estado-prueba";
+  estadoPrueba.textContent = "Probando… (usa tu agente SSH)";
+  try {
+    const respuesta = await api("/api/equipos/probar", { cuerpo: { maquina: Object.fromEntries(datos.entries()) } });
+    estadoPrueba.textContent = respuesta.mensaje || (respuesta.bien ? "Conexión correcta." : "No pude conectar.");
+    estadoPrueba.classList.add(respuesta.bien ? "bien" : "malo");
+  } catch (e) {
+    estadoPrueba.textContent = e.message;
+    estadoPrueba.classList.add("malo");
+  }
+}
+
+async function guardarEquipoDialogo(evento) {
+  evento.preventDefault();
+  const formulario = evento.target;
+  const datos = Object.fromEntries(new FormData(formulario).entries());
+  if (!String(datos.host || "").trim()) {
+    formulario.elements.host.focus();
+    return;
+  }
+  try {
+    await api("/api/equipos", { cuerpo: datos });
+    $("#dialogo-equipo").close();
+    await cargarEquipos();
+    avisar("Equipo guardado.");
+  } catch (e) {
+    avisar(e.message, "malo");
+  }
+}
+
+async function importarEquipos() {
+  try {
+    const datos = await api("/api/equipos/importar", { cuerpo: {} });
+    await cargarEquipos();
+    avisar(datos.nuevos
+      ? `Importados ${datos.nuevos} equipo${datos.nuevos === 1 ? "" : "s"} de ~/.ssh/config.`
+      : "Ya estaban todos los equipos del SSH config.");
+  } catch (e) {
+    avisar(e.message, "malo");
+  }
+}
+
+async function quitarEquipo(id) {
+  const equipo = estado.equipos.find((m) => m.id === id);
+  if (!equipo || !confirm(`¿Quitar «${equipo.nombre || equipo.host}» de Timón?`)) return;
+  try {
+    await api(`/api/equipos/${id}`, { metodo: "DELETE" });
+    estado.equipos = estado.equipos.filter((m) => m.id !== id);
+    pintarEquipos();
+    avisar("Equipo quitado.");
+  } catch (e) {
+    avisar(e.message, "malo");
+  }
 }
 
 function aplicarModo(modo) {
@@ -1256,6 +1501,40 @@ function conectarEventos() {
   $("#vacio-shell").addEventListener("click", () => abrirTerminal({ titulo: "Shell", origen: "shell" }));
   $("#vacio-opencode").addEventListener("click", () => abrirTerminal({ titulo: "OpenCode", argv: ["opencode"], origen: "opencode" }));
 
+  $("#equipo-nuevo").addEventListener("click", nuevoEquipo);
+  $("#vacio-equipo-nuevo").addEventListener("click", nuevoEquipo);
+  $("#equipos-importar").addEventListener("click", importarEquipos);
+  $("#equipos-refrescar").addEventListener("click", cargarEquipos);
+  $("#form-equipo").addEventListener("submit", guardarEquipoDialogo);
+  $("#probar-equipo").addEventListener("click", probarEquipo);
+  $("#lista-equipos").addEventListener("click", (e) => {
+    const boton = e.target.closest("[data-equipo]");
+    if (!boton) return;
+    const id = boton.dataset.id;
+    const accion = boton.dataset.equipo;
+    if (accion === "terminal") abrirEquipo(id);
+    else if (accion === "tmux") tmuxEquipo(id);
+    else if (accion === "editar") editarEquipo(id);
+    else if (accion === "quitar") quitarEquipo(id);
+    else if (accion === "abrir-sesion") abrirEquipo(id, boton.dataset.sesion || "");
+    else if (accion === "nueva") {
+      const entrada = $(`[data-sesion-input="${id}"]`);
+      abrirEquipo(id, entrada?.value || "");
+    }
+  });
+  $("#lista-equipos").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const entrada = e.target.closest("[data-sesion-input]");
+    if (!entrada) return;
+    e.preventDefault();
+    abrirEquipo(entrada.dataset.sesionInput, entrada.value || "");
+  });
+
+  $("#cerrar-instalar").addEventListener("click", () => {
+    $("#instalar-ios").classList.add("oculto");
+    guardar("instalar-ios-oculto", true);
+  });
+
   $("#pestanas").addEventListener("click", (e) => {
     const cerrar = e.target.closest("[data-cerrar]");
     if (cerrar) { cerrarTerminal(cerrar.dataset.cerrar); return; }
@@ -1315,7 +1594,7 @@ function conectarEventos() {
       cerrarDictado();
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      const mapa = { "1": "tareas", "2": "terminales", "3": "opencode", "4": "ia" };
+      const mapa = { "1": "tareas", "2": "terminales", "3": "opencode", "4": "equipos", "5": "ia" };
       if (mapa[e.key]) { e.preventDefault(); ir(mapa[e.key]); }
     }
     if (e.ctrlKey && e.shiftKey && (e.key === "f" || e.key === "F")) {
@@ -1356,6 +1635,8 @@ async function iniciar() {
   $$(".filtro").forEach((b) => b.classList.toggle("activo", b.dataset.filtro === estado.filtro));
   aplicarModo(estado.modo);
   conectarEventos();
+  iniciarTeclasMovil();
+  mostrarInstalarIOS();
   pintarAccionesCabecera();
   ir("tareas");
   conectarGlobal();
@@ -1365,7 +1646,8 @@ async function iniciar() {
   setInterval(cargarEstado, 60000);
 
   const params = new URLSearchParams(location.search);
-  if (params.get("vista") === "terminales" || params.get("enfoque") === "1") ir("terminales");
+  const vista = params.get("vista");
+  if (["terminales", "equipos", "opencode", "ia"].includes(vista)) ir(vista);
   if (params.get("enfoque") === "1") {
     if (!estado.terminales.length) await abrirTerminal({ titulo: "Shell" });
     alternarEnfoque(true);

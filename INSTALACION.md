@@ -21,6 +21,7 @@ instalación paso a paso, cada pantalla explicada, ventajas y problemas frecuent
 | Opcional: IA local | [Ollama](https://ollama.com) en `127.0.0.1:11434` |
 | Opcional: OpenCode | Su servidor local en `127.0.0.1:49374` |
 | Opcional: equipos | `openssh-client` en tu equipo y `tmux` en el remoto para las sesiones |
+| Opcional: iPhone | Safari en el iPhone y la misma red wifi (o Tailscale) |
 | Opcional: dictado | `pw-record` (PipeWire) o `arecord` (ALSA) y `whisper-ctranslate2` |
 
 Solo las tres primeras filas son obligatorias. Sin Ollama, sin OpenCode y sin
@@ -91,6 +92,7 @@ bloqueo: es el tiempo del modelo local.
 | `timon` | La ventana normal con barra lateral, cabecera y pestañas |
 | `timon terminal` | Directo a la terminal a pantalla completa |
 | `timon equipos` | La vista de equipos por SSH |
+| `timon web iphone` | Sirve Timón en la red local, con clave y QR, para el iPhone |
 | `timon personalizar` | La ventana con el panel de apariencia abierto |
 | `timon estado` | Dependencias, servicios y memoria usada (en la terminal) |
 | `timon parar` | Cierra la aplicación y el servidor web si estuviera activo |
@@ -283,6 +285,42 @@ del chat de IA graban, transcriben con Whisper en local y colocan el texto donde
 estabas escribiendo. Si no hay ningún campo activo, se copia al portapapeles.
 Modelo por defecto: `small`; se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 
+### 5.12 Timón en el iPhone
+
+<img src="capturas/11-iphone.png" alt="Timón en el iPhone con tareas, terminales y equipos" width="320">
+
+La app nativa no corre en iOS. Para el iPhone, Timón se sirve como **PWA** desde
+tu equipo:
+
+```bash
+timon web iphone
+```
+
+- Comprueba si ya hay un servidor web de Timón y lo reinicia escuchando en la red
+  local, con una **clave aleatoria** guardada en `data/web.json`.
+- Enseña la dirección `http://<tu-ip>:8096/?clave=…` y abre una página con un
+  **QR**. Escanéalo con la cámara del iPhone.
+- En Safari, **Compartir → Añadir a pantalla de inicio**: queda como app, a
+  pantalla completa y con su icono.
+
+La primera vez se guarda la clave en una cookie; si el iPhone pierde la sesión,
+la página de acceso la pide. El servidor rechaza las llamadas a la API sin ella:
+no es una web abierta.
+
+En el iPhone tienes las mismas pantallas adaptadas a la pantalla táctil:
+
+- **Tareas** con pasos y progreso.
+- **Terminales** con una barra de teclas (`Esc`, `Tab`, flechas, `Ctrl+C`,
+  `Ctrl+D`, `Ctrl+Z`, `Ctrl+L`, `|`, `/`…) y un campo para escribir comandos.
+- **Equipos** por SSH: abrir terminal, listar y enganchar sesiones tmux, editar.
+- **OpenCode** e **IA local** (la IA corre en el ordenador).
+- El aviso **Añadir a pantalla de inicio** aparece una vez y se puede cerrar.
+
+La dirección del QR lleva la clave: no la compartas ni la publiques. Fuera de la
+red de casa, usa una VPN (Tailscale en el iPhone y en el ordenador) o un túnel
+HTTPS; no expongas el puerto directamente a Internet.
+
+
 ---
 
 ## 6. Ventajas
@@ -290,6 +328,8 @@ Modelo por defecto: `small`; se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 - **Una sola ventana para trabajar.** Terminal, tareas con progreso, IA local,
   tus sesiones de OpenCode y los equipos remotos por SSH en el mismo sitio, sin
   cambiar de aplicación ni de pestaña del navegador.
+- **También en el iPhone.** `timon web iphone` la sirve como app (PWA) en la red
+  local, con clave y QR, sin publicar nada en la App Store.
 - **Ligero de verdad.** Unos 100 MB de RAM en marcha. No hay Electron, ni
   navegador embebido, ni servidor web de por medio.
 - **Terminal real.** VTE, el mismo motor que usa GNOME Terminal: `vim`, `htop`,
@@ -321,6 +361,8 @@ Modelo por defecto: `small`; se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 | «No pude transcribir» | Whisper no está instalado | `uv tool install whisper-ctranslate2` |
 | Un equipo SSH no conecta | Clave, puerto o `known_hosts` | Abre su **Terminal** y lee el error de `ssh`; revisa `~/.ssh/config` |
 | «Sin sesiones tmux abiertas» | El remoto no tiene tmux o no hay sesiones | Instala `tmux` en el equipo o crea una con **Abrir tmux** |
+| El iPhone no abre Timón | No está en la misma red o el puerto está filtrado | Comprueba la IP del QR y que el firewall permita el 8096; fuera de casa, usa Tailscale |
+| El iPhone pide clave otra vez | Se borró la cookie del sitio | Vuelve a abrir el enlace con `?clave=…` o escribe la clave de `data/web.json` |
 | No aparece la barra de chat | Ventana vieja abierta | Cierra Timón y vuelve a abrirlo |
 | Quiero empezar de cero en tareas | Datos de prueba | Cierra la app y borra `data/tareas.json` |
 | La IA tarda mucho | Modelo de 14B en CPU | Usa uno más pequeño en el selector o espera: es local |

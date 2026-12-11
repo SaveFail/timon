@@ -94,6 +94,7 @@ comprobar("puerto de ssh config", equipos_ssh[0]["puerto"], 2200)
 comprobar("ignora comodines", len(equipos_ssh), 1)
 mod.guardar_maquinas([maquina])
 comprobar("persiste equipos", mod.leer_maquinas()[0]["host"], "10.0.0.5")
+comprobar("conserva el id del equipo", mod.leer_maquinas()[0]["id"], maquina["id"])
 
 mod.CONFIG = Path(os.environ["TIMON_DATOS"]) / "config.json"
 mod.guardar_config({**mod.CFG_DEFECTO, "fondo": "#123456", "tam_ui": 15})

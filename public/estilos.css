@@ -1079,3 +1079,102 @@ body.enfoque .paneles.modo-juntas { grid-auto-rows: 1fr; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+/* ───────────────────────── Equipos SSH ───────────────────────── */
+.equipos-intro { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.equipos-intro > p { margin: 0; color: var(--tinta-suave); font-size: 12.5px; line-height: 1.7; max-width: 620px; }
+.equipos-acciones { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.equipos { display: flex; flex-direction: column; gap: 10px; }
+.equipo {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 18px;
+  background: var(--papel-alto);
+  border: 1px solid var(--linea-suave);
+  border-radius: 14px;
+  box-shadow: 0 18px 36px -38px rgba(44, 7, 8, .6);
+}
+.equipo-cab { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.equipo-nombre { font-weight: 600; color: var(--vino); font-size: 15px; }
+.equipo-destino { font-family: var(--mono); font-size: 11px; color: var(--tinta-tenue); }
+.equipo-clave { font-family: var(--mono); font-size: 10.5px; color: var(--tinta-tenue); }
+.equipo-acciones { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.equipo-acciones .crece { flex: 1; }
+.equipo-tmux { display: flex; flex-direction: column; gap: 4px; }
+.equipo-sesion { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--linea-suave); }
+.equipo-sesion:first-child { border-top: 0; }
+.equipo-sesion .punto { width: 7px; height: 7px; border-radius: 50%; background: #b9a58b; flex: none; }
+.equipo-sesion .punto.viva { background: #7ca66b; }
+.equipo-sesion .nombre { font-family: var(--mono); font-size: 12px; color: var(--tinta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.equipo-sesion .meta { font-size: 10.5px; color: var(--tinta-tenue); flex: none; }
+.equipo-sesion .boton-suave { margin-left: auto; }
+.equipo-tmux-crear { display: flex; gap: 8px; align-items: center; }
+.equipo-tmux-crear input {
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px;
+  border: 1px solid var(--linea); border-radius: 10px;
+  background: var(--papel); color: var(--tinta); font: inherit; font-size: 13px;
+}
+.equipo-aviso { font-size: 11.5px; color: var(--tinta-tenue); line-height: 1.5; }
+.estado-prueba { margin: 0; font-size: 11.5px; color: var(--tinta-suave); }
+.estado-prueba.bien { color: #4e7a43; }
+.estado-prueba.malo { color: #a03a31; }
+
+/* ───────────────────── iPhone y pantallas táctiles ───────────────────── */
+.teclas-movil { display: none; }
+.instalar-ios {
+  position: fixed; left: 12px; right: 12px; bottom: calc(78px + env(safe-area-inset-bottom));
+  z-index: 40; display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; border-radius: 12px;
+  background: rgba(60, 10, 8, .94); color: #f7edda;
+  font-size: 12px; line-height: 1.4; box-shadow: 0 18px 40px -22px #000;
+  backdrop-filter: blur(8px);
+}
+.instalar-ios b { color: #f0cf9a; }
+.instalar-ios button { margin-left: auto; border: 0; background: transparent; color: #f7edda; font-size: 20px; line-height: 1; padding: 2px 4px; }
+.instalar-ios.oculto { display: none; }
+
+@media (max-width: 860px) {
+  .teclas-movil {
+    display: flex; flex-direction: column; gap: 8px;
+    flex: none; padding: 9px 12px 8px;
+    background: var(--papel-alto);
+    border-top: 1px solid var(--linea);
+  }
+  body:not([data-vista="terminales"]) .teclas-movil { display: none; }
+  body.enfoque .teclas-movil { display: flex; }
+  .teclas-comando { display: flex; gap: 8px; }
+  .teclas-comando input {
+    flex: 1; min-width: 0; height: 40px; padding: 0 12px;
+    border: 1px solid var(--linea); border-radius: 10px;
+    background: var(--papel); color: var(--tinta); font: inherit; font-size: 16px;
+  }
+  .teclas-fila {
+    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .teclas-fila::-webkit-scrollbar { display: none; }
+  .tecla {
+    flex: none; min-width: 38px; height: 36px; padding: 0 9px;
+    border: 1px solid var(--linea); border-radius: 9px;
+    background: var(--papel); color: var(--tinta);
+    font-family: var(--mono); font-size: 12px;
+  }
+  .tecla:active { background: var(--vino); color: #fff7ea; border-color: var(--vino); }
+  .equipo-acciones .boton-suave span { display: inline; }
+}
+
+@media (max-width: 640px) {
+  .menu-item span { font-size: 8px; letter-spacing: 0; }
+  .menu-item svg { width: 18px; height: 18px; }
+  .equipo { padding: 14px; }
+  .equipo-acciones { gap: 6px; }
+  .equipo-acciones .boton-suave, .equipo-acciones .boton-primario { padding: 8px 10px; font-size: 11px; }
+  .equipo-tmux-crear { flex-wrap: wrap; }
+  .equipo-tmux-crear input { flex-basis: 100%; }
+  .instalar-ios { bottom: calc(70px + env(safe-area-inset-bottom)); font-size: 11.5px; }
+}
+.teclas-movil.sin-terminal { display: none !important; }
+body[data-vista="terminales"] .instalar-ios,
+body.enfoque .instalar-ios { display: none; }
+@media (max-width: 640px) {
+  .lienzo { padding-top: calc(18px + env(safe-area-inset-top)); }
+}

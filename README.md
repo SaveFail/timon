@@ -35,6 +35,9 @@ navegador, sin Electron y sin servidores de por medio.
   importa los `Host` de `~/.ssh/config`, abre una terminal en cada una y lista,
   crea o retoma sus **sesiones tmux** desde la misma ventana. Nada de contraseñas
   guardadas: usa tus claves y tu agente SSH.
+- **Timón en el iPhone**: `timon web iphone` sirve la misma cabina en la red
+  local con clave, QR y un modo app (PWA) que se añade a la pantalla de inicio.
+  Incluye tareas, terminales con barra de teclas, OpenCode, Equipos y la IA local.
 - **IA local**: chat con los modelos de Ollama, en streaming. Las respuestas con
   viñetas se convierten en tareas con un botón.
 - **Dictado local**: graba con el micrófono y transcribe con Whisper; el texto
@@ -76,6 +79,8 @@ Las pantallas de cada parte, con el paso a paso, están en la
   versión web opcional.
 - La personalización cambia colores, letras, densidades, barra y división de
   terminales; no es un editor de arrastrar y soltar cada panel a cualquier sitio.
+- La app nativa no corre en iPhone ni iPad: para eso está `timon web iphone`, que
+  se instala como PWA desde Safari (no pasa por la App Store).
 - El aviso de preguntas se oculta en pantalla completa para no tapar las terminales.
 
 ## Requisitos
@@ -105,6 +110,7 @@ cd timon
 timon            # abre la aplicación de escritorio
 timon terminal   # abre directo en terminal a pantalla completa
 timon equipos    # abre la vista de equipos por SSH
+timon web iphone # sirve Timón para el iPhone con clave y QR
 timon estado     # dependencias, servicios y memoria
 timon parar      # la cierra
 ```
@@ -272,21 +278,47 @@ La versión web, si se abre con `timon web`, sí usa el navegador.
 - `data/config.json`: apariencia, tipografías, barra y distribución.
 - `data/decisiones.json`: preguntas pendientes que alimentan el aviso.
 - `data/maquinas.json`: equipos SSH (host, usuario, puerto y clave; sin contraseñas).
+- `data/web.json`: clave de acceso del modo iPhone. Es un secreto: no lo publiques.
 - Las grabaciones de dictado van a un archivo temporal que se borra al
   transcribir.
 
-## Versión web opcional
+## Timón en el iPhone (versión web)
 
-El primer Timón era una web local con xterm.js. Se conserva por dos motivos:
-compartir una terminal por enlace y el dictado en vivo con Google.
+La app nativa es GTK: no corre en iOS. Para el iPhone, Timón sirve la misma
+cabina como **PWA** (web que se instala en la pantalla de inicio) desde tu
+equipo. El servidor, las terminales, los archivos y la IA siguen en el
+ordenador; el iPhone solo muestra y controla.
 
 ```bash
-timon web          # arranca el servidor y abre la versión web
-timon web parar
-timon web logs
+timon web iphone   # red local + clave + QR para el iPhone
+timon web parar    # detiene el servidor
+timon web logs     # sigue el registro
 ```
 
-No es necesaria para la aplicación nativa.
+1. Ejecuta `timon web iphone` en el ordenador. Se abre una página con un **QR**.
+2. Escanéalo con la cámara del iPhone (o abre la dirección en Safari). La
+   primera vez pedirá la clave; va incluida en el enlace del QR.
+3. En Safari: **Compartir → Añadir a pantalla de inicio**. Queda a pantalla
+   completa, con su icono y sin barra del navegador.
+
+Qué puedes hacer desde el iPhone:
+
+- **Tareas** con pasos y progreso.
+- **Terminales** reales con una barra de teclas para iPhone (`Esc`, `Tab`,
+  flechas, `Ctrl+C`, `Ctrl+D`…) y un campo para escribir comandos.
+- **Equipos por SSH**: abrir terminales y sesiones tmux en tus otras máquinas.
+- **OpenCode** e **IA local** (la IA corre en el ordenador, no en el iPhone).
+- **Dictado** con el micrófono de Safari (Google) o el dictado local si está
+  disponible en el servidor.
+
+Seguridad: al activar el modo iPhone el servidor escucha en la red local y
+exige una clave aleatoria guardada en `data/web.json`. La dirección del QR
+incluye esa clave: no la compartas. No abras el puerto a Internet sin HTTPS o
+una VPN (por ejemplo Tailscale); para usarlo fuera de casa, Tailscale en el
+iPhone y en el ordenador es lo más simple.
+
+La versión web también sirve para compartir una terminal por enlace
+(`timon web` en local) y para el dictado en vivo con Google.
 
 ## Cómo está hecho
 
@@ -311,7 +343,7 @@ local; el dictado, con `pw-record`/`arecord` y `whisper-ctranslate2`.
 python3 pruebas-native.py
 ```
 
-Ahora mismo pasan 21 de 21 en las pruebas de humo y 39 de 39 en la parte nativa.
+Ahora mismo pasan 26 de 26 en las pruebas de humo y 40 de 40 en la parte nativa.
 
 ## Licencia
 

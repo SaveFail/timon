@@ -6,6 +6,12 @@
 <title>Timón · cabina de trabajo</title>
 <meta name="description" content="Tareas, terminales y modelos de IA locales en una sola cabina.">
 <link rel="icon" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#500000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Timón">
+<link rel="apple-touch-icon" href="/icono-180.png">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/estilos.css">
 </head>
@@ -15,6 +21,7 @@
   <symbol id="i-tareas" viewBox="0 0 24 24"><path d="M4 6.5 6 8.5 9.5 5M4 12.5 6 14.5 9.5 11M4 18.5 6 20.5 9.5 17M13 7h7M13 13h7M13 19h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m7 9 3 3-3 3M12.5 15H17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-opencode" viewBox="0 0 24 24"><path d="M12 3 21 8v8l-9 5-9-5V8l9-5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m12 8 5 3v2l-5 3-5-3v-2l5-3Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="i-equipos" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 20h8M12 16v4M7 8h4M7 11h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-ia" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.8 21h6.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -57,6 +64,9 @@
       </button>
       <button class="menu-item" data-ir="opencode" title="OpenCode" aria-label="OpenCode">
         <svg><use href="#i-opencode"/></svg><span>OpenCode</span>
+      </button>
+      <button class="menu-item" data-ir="equipos" title="Equipos por SSH" aria-label="Equipos">
+        <svg><use href="#i-equipos"/></svg><span>Equipos</span>
       </button>
       <button class="menu-item" data-ir="ia" title="IA local" aria-label="IA local">
         <svg><use href="#i-ia"/></svg><span>IA local</span>
@@ -155,6 +165,38 @@
         <div class="vacio-acciones">
           <button class="boton-primario" id="vacio-shell">Abrir shell</button>
           <button class="boton-suave" id="vacio-opencode">OpenCode</button>
+        </div>
+      </div>
+
+      <div class="teclas-movil" id="teclas-movil" aria-label="Teclas y comando para la terminal">
+        <form class="teclas-comando" id="form-comando-movil">
+          <input id="comando-movil" type="text" placeholder="Escribe un comando…" autocomplete="off"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+          <button class="boton-primario" type="submit">Enviar</button>
+        </form>
+        <div class="teclas-fila" id="teclas-fila"></div>
+      </div>
+    </section>
+
+    <!-- ─────────── Equipos ─────────── -->
+    <section class="vista" id="vista-equipos" aria-labelledby="cab-titulo">
+      <div class="equipos-intro">
+        <p>Máquinas por SSH con tus claves y sesiones tmux. Timón no guarda contraseñas.</p>
+        <div class="equipos-acciones">
+          <button class="boton-primario" id="equipo-nuevo">Añadir equipo</button>
+          <button class="boton-suave" id="equipos-importar">Importar ~/.ssh/config</button>
+          <button class="boton-redondo" id="equipos-refrescar" title="Recargar" aria-label="Recargar equipos">
+            <svg><use href="#i-refrescar"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="equipos" id="lista-equipos"></div>
+      <div class="vacio alto" id="equipos-vacio">
+        <div class="vacio-signo">SSH</div>
+        <h2>Aún no hay equipos</h2>
+        <p>Añade una máquina o importa los <b>Host</b> de tu <code>~/.ssh/config</code>.</p>
+        <div class="vacio-acciones">
+          <button class="boton-primario" id="vacio-equipo-nuevo">Añadir equipo</button>
         </div>
       </div>
     </section>
@@ -284,6 +326,30 @@
   </form>
 </dialog>
 
+<dialog id="dialogo-equipo" class="dialogo">
+  <form method="dialog" class="dialogo-cuerpo" id="form-equipo">
+    <header>
+      <div>
+        <p class="kicker">SSH</p>
+        <h2 id="equipo-dialogo-titulo">Nuevo equipo</h2>
+      </div>
+      <button class="boton-redondo" type="button" data-cerrar-dialogo aria-label="Cerrar"><svg><use href="#i-cerrar"/></svg></button>
+    </header>
+    <input type="hidden" name="id">
+    <label>Nombre<input name="nombre" type="text" maxlength="80" placeholder="Servidor web"></label>
+    <label>Host o IP<input name="host" type="text" maxlength="255" required placeholder="192.168.1.20 o mi-servidor" spellcheck="false" autocapitalize="off"></label>
+    <label>Usuario<input name="usuario" type="text" maxlength="80" placeholder="root" spellcheck="false" autocapitalize="off"></label>
+    <label>Puerto<input name="puerto" type="number" min="1" max="65535" value="22" inputmode="numeric"></label>
+    <label>Clave privada <small>(opcional)</small><input name="clave" type="text" maxlength="500" placeholder="~/.ssh/id_ed25519" spellcheck="false" autocapitalize="off"></label>
+    <p class="estado-prueba oculto" id="equipo-prueba-estado"></p>
+    <div class="dialogo-acciones">
+      <button class="boton-suave" type="button" id="probar-equipo">Probar conexión</button>
+      <button class="boton-suave" type="button" data-cerrar-dialogo>Cancelar</button>
+      <button class="boton-primario" value="guardar">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <button class="salir-enfoque oculto" id="salir-enfoque" title="Salir de pantalla completa">
   <svg><use href="#i-cerrar"/></svg>
   <span id="enfoque-nombre">Terminal</span>
@@ -291,6 +357,11 @@
 </button>
 
 <div class="avisos" id="avisos" aria-live="polite"></div>
+
+<div class="instalar-ios oculto" id="instalar-ios">
+  <span>Tenla como app: <b>Compartir</b> → <b>Añadir a pantalla de inicio</b>.</span>
+  <button type="button" id="cerrar-instalar" aria-label="Ocultar">×</button>
+</div>
 
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>

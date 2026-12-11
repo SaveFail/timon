@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import codecs
 import fcntl
+import hmac
 import json
 import os
 import pty
 import queue
 import re
+import secrets
 import select
 import shutil
 import socket
@@ -33,7 +35,11 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
+
+from maquinas import (analizar_tmux, argv_ssh, guardar_maquinas, hosts_ssh_config,
+                      leer_maquinas, mensaje_ssh_error, nombre_tmux,
+                      normalizar_maquina)
 
 RAIZ = Path(__file__).resolve().parent
 PUBLICO = RAIZ / "public"
@@ -41,6 +47,13 @@ DATOS = Path(os.environ.get("TIMON_DATOS", RAIZ / "data"))
 ARCHIVO_TAREAS = DATOS / "tareas.json"
 PUERTO = int(os.environ.get("TIMON_PUERTO", "8096"))
 HOST = os.environ.get("TIMON_HOST", "127.0.0.1")
+CLAVE_WEB = os.environ.get("TIMON_WEB_CLAVE", "").strip()
+ARCHIVO_CLAVE = DATOS / "web.json"
+RUTAS_PUBLICAS = {
+    "/manifest.webmanifest", "/favicon.svg",
+    "/icono-180.png", "/icono-192.png", "/icono-512.png",
+    "/conectar.html", "/conectar.js", "/vendor/qrcode.min.js",
+}
 
 OLLAMA = os.environ.get("TIMON_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
 OPENCODE = os.environ.get("TIMON_OPENCODE", "http://127.0.0.1:49374").rstrip("/")
@@ -68,6 +81,7 @@ TIPOS = {
     ".woff2": "font/woff2",
     ".ttf": "font/ttf",
     ".txt": "text/plain; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
 # --------------------------------------------------------------------------
@@ -81,6 +95,40 @@ def ahora() -> float:
 
 def log(*partes: object) -> None:
     print(time.strftime("%H:%M:%S"), *partes, flush=True)
+
+
+def clave_persistente() -> str:
+    """Lee o crea la clave de acceso web para usarla desde el iPhone."""
+    try:
+        datos = json.loads(ARCHIVO_CLAVE.read_text("utf-8"))
+        clave = str(datos.get("clave", "") or "").strip()
+        if clave:
+            return clave
+    except Exception:
+        pass
+    clave = secrets.token_urlsafe(18)
+    guardar_clave_web(clave)
+    return clave
+
+
+def guardar_clave_web(clave: str) -> None:
+    try:
+        DATOS.mkdir(parents=True, exist_ok=True)
+        temporal = ARCHIVO_CLAVE.with_suffix(".tmp")
+        temporal.write_text(json.dumps({"clave": clave}, indent=1), "utf-8")
+        os.replace(temporal, ARCHIVO_CLAVE)
+    except OSError:
+        pass
+
+
+def ip_local() -> str:
+    """IP de la red local (la que usaría para salir), sin enviar tráfico."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return ""
 
 
 def json_seguro(valor) -> bytes:
@@ -418,6 +466,102 @@ def terminal_crear(titulo: str, cwd: str, argv: list[str] | None, origen: str) -
 
 
 # --------------------------------------------------------------------------
+# equipos SSH
+# --------------------------------------------------------------------------
+
+_CANDADO_EQUIPOS = threading.Lock()
+
+
+def equipo_guardar(datos: dict) -> dict:
+    with _CANDADO_EQUIPOS:
+        equipos = leer_maquinas()
+        ident = str(datos.get("id", "") or "")
+        base = next((m for m in equipos if m.get("id") == ident), None)
+        equipo = normalizar_maquina(datos, base)
+        if base is None:
+            equipos.append(equipo)
+        else:
+            equipos = [equipo if m.get("id") == ident else m for m in equipos]
+        guardar_maquinas(equipos)
+        return equipo
+
+
+def equipo_quitar(ident: str) -> bool:
+    with _CANDADO_EQUIPOS:
+        equipos = leer_maquinas()
+        restantes = [m for m in equipos if m.get("id") != ident]
+        if len(restantes) == len(equipos):
+            return False
+        guardar_maquinas(restantes)
+        return True
+
+
+def equipos_importar() -> int:
+    encontrados = hosts_ssh_config()
+    with _CANDADO_EQUIPOS:
+        equipos = leer_maquinas()
+        existentes = {(m.get("host"), m.get("usuario", ""), int(m.get("puerto") or 22))
+                      for m in equipos}
+        nuevos = 0
+        for dato in encontrados:
+            llave = (dato.get("host"), dato.get("usuario", ""), int(dato.get("puerto") or 22))
+            if llave in existentes:
+                continue
+            equipos.append(normalizar_maquina(dato))
+            existentes.add(llave)
+            nuevos += 1
+        if nuevos:
+            guardar_maquinas(equipos)
+        return nuevos
+
+
+def equipo_por_id(ident: str) -> dict | None:
+    return next((m for m in leer_maquinas() if m.get("id") == ident), None)
+
+
+def equipo_tmux(equipo: dict) -> dict:
+    argv = argv_ssh(equipo, ["tmux", "list-sessions", "-F",
+                             "#{session_name}\t#{session_attached}\t#{session_windows}"],
+                    batch=True)
+    try:
+        resultado = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"ok": True, "sesiones": [], "aviso": mensaje_ssh_error(str(error))}
+    if resultado.returncode != 0:
+        return {"ok": True, "sesiones": [],
+                "aviso": mensaje_ssh_error(resultado.stderr or resultado.stdout)}
+    return {"ok": True, "sesiones": analizar_tmux(resultado.stdout), "aviso": ""}
+
+
+def equipo_probar(datos: dict) -> dict:
+    try:
+        equipo = normalizar_maquina(datos)
+    except ValueError as error:
+        return {"ok": True, "bien": False, "mensaje": str(error)}
+    argv = argv_ssh(equipo, ["true"], batch=True)
+    try:
+        resultado = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"ok": True, "bien": False, "mensaje": mensaje_ssh_error(str(error))}
+    if resultado.returncode == 0:
+        return {"ok": True, "bien": True, "mensaje": "Conexión correcta."}
+    return {"ok": True, "bien": False,
+            "mensaje": mensaje_ssh_error(resultado.stderr or resultado.stdout)}
+
+
+def equipo_abrir(equipo: dict, sesion: str = "") -> dict:
+    if sesion:
+        nombre = nombre_tmux(sesion)
+        argv = argv_ssh(equipo, ["tmux", "new-session", "-A", "-s", nombre])
+        titulo = f"tmux · {nombre}"
+    else:
+        argv = argv_ssh(equipo)
+        titulo = f"SSH · {equipo.get('nombre') or equipo.get('host')}"
+    term = terminal_crear(titulo, str(Path.home()), argv, "ssh")
+    return term.ficha()
+
+
+# --------------------------------------------------------------------------
 # OpenCode y Ollama
 # --------------------------------------------------------------------------
 
@@ -549,6 +693,88 @@ class Manejador(BaseHTTPRequestHandler):
     def responder_error(self, mensaje: str, estado: int = 400) -> None:
         self.responder_json({"ok": False, "error": mensaje}, estado)
 
+    # -- acceso desde el iPhone ------------------------------------------
+    def _autorizado(self) -> bool:
+        if not CLAVE_WEB:
+            return True
+        ruta = urlsplit(self.path).path
+        if ruta in RUTAS_PUBLICAS:
+            return True
+        if self._galleta_valida():
+            return True
+        consulta = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        intento = (consulta.get("clave") or [""])[0]
+        if intento and hmac.compare_digest(intento, CLAVE_WEB):
+            parametros = {k: v for k, v in consulta.items() if k != "clave"}
+            limpia = urlencode(parametros, doseq=True)
+            destino = ruta + (("?" + limpia) if limpia else "")
+            self.send_response(303)
+            self.send_header("Location", destino)
+            self.send_header(
+                "Set-Cookie",
+                f"timon_web={CLAVE_WEB}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        self._pedir_clave(ruta, bool(intento))
+        return False
+
+    def _galleta_valida(self) -> bool:
+        for parte in (self.headers.get("Cookie") or "").split(";"):
+            if "=" not in parte:
+                continue
+            nombre, valor = parte.strip().split("=", 1)
+            if nombre == "timon_web" and hmac.compare_digest(valor, CLAVE_WEB):
+                return True
+        return False
+
+    def _manifest_web(self) -> None:
+        try:
+            datos = json.loads((PUBLICO / "manifest.webmanifest").read_text("utf-8"))
+        except Exception:
+            datos = {"name": "Timón", "short_name": "Timón", "start_url": "/",
+                     "display": "standalone"}
+        if CLAVE_WEB and self._galleta_valida():
+            datos["start_url"] = f"/?clave={CLAVE_WEB}"
+        cuerpo = json_seguro(datos)
+        self._cabeceras(200, "application/manifest+json; charset=utf-8", len(cuerpo),
+                        {"Cache-Control": "no-store"})
+        self.wfile.write(cuerpo)
+
+    def _pedir_clave(self, ruta: str, fallo: bool = False) -> None:
+        if ruta.startswith("/api/") or ruta.startswith("/ver/"):
+            self.responder_error("Acceso no autorizado", 401)
+            return
+        aviso = "Clave incorrecta. Vuelve a mirar la que muestra Timón." if fallo else \
+            "Escribe la clave que muestra Timón en el ordenador."
+        cuerpo = f"""<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timón · acceso</title>
+<style>
+body {{ margin:0; min-height:100vh; display:grid; place-items:center;
+  background:#f4eee3; color:#2c1b14; font-family:system-ui,-apple-system,sans-serif; }}
+main {{ width:min(340px,88vw); background:#fffdf8; border:1px solid #e3d6c1;
+  border-radius:18px; padding:26px 24px; box-shadow:0 26px 60px -40px #3a0a08; }}
+h1 {{ margin:0 0 6px; font-size:26px; color:#500000; }}
+p {{ margin:0 0 16px; font-size:13px; color:#7b6a58; line-height:1.55; }}
+input {{ width:100%; height:44px; padding:0 12px; border:1px solid #d8cbb6;
+  border-radius:10px; background:#f8f1e5; font-size:16px; }}
+button {{ width:100%; height:44px; margin-top:12px; border:0; border-radius:10px;
+  background:#500000; color:#fff7ea; font-size:14px; font-weight:600; }}
+</style></head><body><main>
+<h1>Timón</h1>
+<p>{aviso}</p>
+<form method="get" action="{quote(ruta, safe='/')}">
+  <input name="clave" type="password" autofocus autocomplete="current-password" placeholder="Clave de acceso">
+  <button type="submit">Entrar</button>
+</form>
+</main></body></html>"""
+        datos = cuerpo.encode("utf-8")
+        self._cabeceras(200, "text/html; charset=utf-8", len(datos),
+                        {"Cache-Control": "no-store"})
+        self.wfile.write(datos)
+
     def _sse_inicio(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -569,7 +795,12 @@ class Manejador(BaseHTTPRequestHandler):
     # -- GET -------------------------------------------------------------
     def do_GET(self) -> None:
         ruta = urlsplit(self.path).path
+        if not self._autorizado():
+            return
         try:
+            if ruta == "/manifest.webmanifest":
+                self._manifest_web()
+                return
             if ruta.startswith("/api/"):
                 self._get_api(ruta)
                 return
@@ -607,6 +838,10 @@ class Manejador(BaseHTTPRequestHandler):
 
         if ruta == "/api/terminales":
             self.responder_json({"ok": True, "terminales": terminales_lista()})
+            return
+
+        if ruta == "/api/equipos":
+            self.responder_json({"ok": True, "equipos": leer_maquinas()})
             return
 
         if ruta == "/api/ia/modelos":
@@ -700,6 +935,8 @@ class Manejador(BaseHTTPRequestHandler):
     # -- POST / PATCH / DELETE ------------------------------------------
     def do_POST(self) -> None:
         ruta = urlsplit(self.path).path
+        if not self._autorizado():
+            return
         try:
             if ruta == "/api/voz":
                 self._transcribir()
@@ -812,6 +1049,39 @@ class Manejador(BaseHTTPRequestHandler):
             self.responder_json({"ok": True, "terminal": term.ficha()})
             return
 
+        if ruta == "/api/equipos":
+            equipo = equipo_guardar(datos)
+            self.responder_json({"ok": True, "equipo": equipo, "equipos": leer_maquinas()})
+            return
+
+        if ruta == "/api/equipos/importar":
+            nuevos = equipos_importar()
+            self.responder_json({"ok": True, "nuevos": nuevos, "equipos": leer_maquinas()})
+            return
+
+        if ruta == "/api/equipos/probar":
+            self.responder_json(equipo_probar(datos.get("maquina") or datos))
+            return
+
+        m = re.fullmatch(r"/api/equipos/([A-Za-z0-9]+)/tmux", ruta)
+        if m:
+            equipo = equipo_por_id(m.group(1))
+            if not equipo:
+                self.responder_error("Equipo no encontrado", 404)
+                return
+            self.responder_json(equipo_tmux(equipo))
+            return
+
+        m = re.fullmatch(r"/api/equipos/([A-Za-z0-9]+)/abrir", ruta)
+        if m:
+            equipo = equipo_por_id(m.group(1))
+            if not equipo:
+                self.responder_error("Equipo no encontrado", 404)
+                return
+            term = equipo_abrir(equipo, str(datos.get("sesion", "") or ""))
+            self.responder_json({"ok": True, "terminal": term})
+            return
+
         self.responder_error("Ruta no encontrada", 404)
 
     def _editar_tarea(self, tid: str, datos: dict) -> None:
@@ -827,6 +1097,8 @@ class Manejador(BaseHTTPRequestHandler):
 
     def do_PATCH(self) -> None:
         ruta = urlsplit(self.path).path
+        if not self._autorizado():
+            return
         try:
             datos = leer_json_cuerpo(self)
             m = re.fullmatch(r"/api/tareas/([A-Za-z0-9]+)", ruta)
@@ -847,6 +1119,8 @@ class Manejador(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         ruta = urlsplit(self.path).path
+        if not self._autorizado():
+            return
         try:
             m = re.fullmatch(r"/api/tareas/([A-Za-z0-9]+)", ruta)
             if m:
@@ -868,6 +1142,13 @@ class Manejador(BaseHTTPRequestHandler):
                     return
                 term.matar()
                 self.responder_json({"ok": True})
+                return
+            m = re.fullmatch(r"/api/equipos/([A-Za-z0-9]+)", ruta)
+            if m:
+                if not equipo_quitar(m.group(1)):
+                    self.responder_error("Equipo no encontrado", 404)
+                    return
+                self.responder_json({"ok": True, "equipos": leer_maquinas()})
                 return
             self.responder_error("Ruta no encontrada", 404)
         except (BrokenPipeError, ConnectionResetError):
@@ -1030,18 +1311,27 @@ class Manejador(BaseHTTPRequestHandler):
     def log_message(self, formato: str, *args) -> None:  # silencio selectivo
         if args and str(args[0]).startswith("GET /api"):
             return
-        log("http", formato % args)
+        texto = formato % args
+        if "clave=" in texto:
+            texto = re.sub(r"clave=[^&\s\"]+", "clave=…", texto)
+        log("http", texto)
 
 
 def main() -> None:
     import argparse
 
-    global PUERTO, HOST
+    global PUERTO, HOST, CLAVE_WEB
     parser = argparse.ArgumentParser(description="Timón · cabina de trabajo")
     parser.add_argument("--puerto", type=int, default=PUERTO)
     parser.add_argument("--host", default=HOST, help="127.0.0.1 o 0.0.0.0")
+    parser.add_argument("--clave", default=CLAVE_WEB,
+                        help="Clave para abrir Timón desde otro equipo (iPhone, tablet…)")
     args = parser.parse_args()
     PUERTO, HOST = args.puerto, args.host
+    CLAVE_WEB = str(args.clave or "").strip()
+    if HOST not in ("127.0.0.1", "localhost", "::1"):
+        CLAVE_WEB = CLAVE_WEB or clave_persistente()
+        guardar_clave_web(CLAVE_WEB)
 
     _leer_tareas()
     try:
@@ -1051,7 +1341,13 @@ def main() -> None:
               "¿Ya hay otro Timón corriendo? Prueba ./parar.sh", file=sys.stderr)
         raise SystemExit(1)
     servidor.daemon_threads = True
-    log(f"Timón en http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PUERTO}")
+    if CLAVE_WEB:
+        visible = ip_local() or ("127.0.0.1" if HOST == "127.0.0.1" else HOST)
+        base = f"http://{visible}:{PUERTO}"
+        log(f"Timón en {base} (red local) · clave activa")
+        log(f"Acceso desde el iPhone: {base}/?clave={quote(CLAVE_WEB)}")
+    else:
+        log(f"Timón en http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PUERTO}")
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:

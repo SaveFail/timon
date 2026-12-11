@@ -8,12 +8,14 @@
 #   timon estado      dependencias, servicios y memoria
 #   timon parar       cierra la aplicación (y el servidor web si está activo)
 #   timon web         abre la versión web opcional en el navegador
+#   timon web iphone  la sirve en la red local con clave y QR para el iPhone
 #   timon web logs    sigue el registro del servidor web
 set -uo pipefail
 
 RAIZ="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 NATIVO="$RAIZ/timon-gtk.py"
-BASE="http://127.0.0.1:${TIMON_PUERTO:-8096}"
+PUERTO="${TIMON_PUERTO:-8096}"
+BASE="http://127.0.0.1:${PUERTO}"
 
 dependencias_nativas() {
   python3 - <<'PY' >/dev/null 2>&1
@@ -24,7 +26,47 @@ from gi.repository import Gtk, Vte
 PY
 }
 
-vivo_web() { curl -sf --max-time 1 "$BASE/api/estado" >/dev/null 2>&1; }
+vivo_web() { curl -sf --max-time 1 "$BASE/manifest.webmanifest" >/dev/null 2>&1; }
+
+parar_web() {
+  if systemctl --user is-active --quiet timon.service 2>/dev/null; then
+    systemctl --user stop timon.service >/dev/null 2>&1
+  fi
+  pkill -f "$RAIZ/servidor.py" 2>/dev/null || true
+  sleep 0.4
+}
+
+abrir_navegador() {
+  local url="$1" navegador=""
+  for candidato in xdg-open google-chrome google-chrome-stable chromium chromium-browser; do
+    command -v "$candidato" >/dev/null 2>&1 && { navegador="$candidato"; break; }
+  done
+  [ -n "$navegador" ] && nohup "$navegador" "$url" >/dev/null 2>&1 &
+}
+
+arrancar_iphone() {
+  parar_web
+  mkdir -p "$RAIZ/data"
+  nohup python3 "$RAIZ/servidor.py" --host 0.0.0.0 --puerto "$PUERTO" >>"$RAIZ/data/servidor.log" 2>&1 &
+  for _ in $(seq 1 50); do vivo_web && break; sleep 0.2; done
+  if ! vivo_web; then
+    echo "El servidor web no arrancó. Revisa $RAIZ/data/servidor.log" >&2
+    return 1
+  fi
+  local clave ip url codificada datos_web
+  datos_web="${TIMON_DATOS:-$RAIZ/data}"
+  clave="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["clave"])' \
+    "$datos_web/web.json" 2>/dev/null)"
+  ip="$(ip route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')"
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$ip" ] || ip="127.0.0.1"
+  url="http://$ip:$PUERTO/?clave=$clave"
+  echo "Timón para iPhone en $url"
+  echo "Abre esa dirección en Safari y usa Compartir → Añadir a pantalla de inicio."
+  echo "La clave se guarda en $datos_web/web.json; no la compartas."
+  codificada="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1], safe=""))' "$url")"
+  abrir_navegador "http://127.0.0.1:$PUERTO/conectar.html?url=$codificada"
+}
 
 arrancar_web() {
   vivo_web && return 0
@@ -113,6 +155,9 @@ case "${1:-abrir}" in
         else
           echo "El servidor web no estaba corriendo."
         fi
+        ;;
+      iphone | movil | celular | móvil)
+        arrancar_iphone || exit 1
         ;;
       *)
         arrancar_web || exit 1

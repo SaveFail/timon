@@ -64,6 +64,20 @@ comprobar "redimensionar" "200" "$(curl -s -o /dev/null -w '%{http_code}' -X POS
 comprobar "cerrar terminal" "200" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/terminales/$TERM")"
 
 comprobar "id inexistente" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/terminales/nope/entrada" -H 'Content-Type: application/json' -d '{"datos":"x"}')"
+
+EQUIPO=$(curl -s -X POST "$BASE/api/equipos" -H 'Content-Type: application/json' \
+  -d '{"nombre":"Equipo de prueba","host":"192.0.2.10","usuario":"timon","puerto":2222}' \
+  | json 'd["equipo"]["id"]')
+comprobar "crear equipo" "8" "${#EQUIPO}"
+comprobar "equipo listado" "Equipo de prueba" \
+  "$(curl -s "$BASE/api/equipos" | json '[e for e in d["equipos"] if e["id"]=="'"$EQUIPO"'"][0]["nombre"]')"
+comprobar "equipo conserva id" "$EQUIPO" \
+  "$(curl -s "$BASE/api/equipos" | json '[e for e in d["equipos"] if e["id"]=="'"$EQUIPO"'"][0]["id"]')"
+comprobar "equipo sin host" "400" \
+  "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/equipos" -H 'Content-Type: application/json' -d '{"nombre":"sin host"}')"
+comprobar "borrar equipo" "200" \
+  "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/equipos/$EQUIPO")"
+
 comprobar "tarea inexistente" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/tareas/nope")"
 comprobar "ruta rara" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/no-existe")"
 comprobar "travesía de rutas" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/../servidor.py")"

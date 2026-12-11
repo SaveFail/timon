@@ -23,6 +23,7 @@ sudo apt install python3-gi gir1.2-vte-2.91
 timon            # ventana normal
 timon terminal   # terminal a pantalla completa
 timon equipos    # vista de equipos por SSH
+timon web iphone # Timón para el iPhone con clave y QR
 ```
 
 Con el lanzador del menú se abre igual. La app no usa navegador.
@@ -147,7 +148,24 @@ su terminal.
   que usaste; si no hay campo, se copia al portapapeles.
 - Modelo: `small` por defecto. Se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 
-## 10. Versión web opcional
+## 10. Timón en el iPhone
+
+La app nativa no corre en iOS. Timón se sirve como web instalable (PWA):
+
+```bash
+timon web iphone
+```
+
+- Se abre una página con un **QR**; escanéalo con la cámara del iPhone.
+- En Safari: **Compartir → Añadir a pantalla de inicio**. Queda como una app.
+- La primera vez la clave va en el enlace; después se guarda en una cookie.
+- Tienes tareas, terminales con barra de teclas (`Esc`, `Tab`, flechas, `Ctrl+C`…),
+  OpenCode, **Equipos por SSH** e IA local (la IA corre en el ordenador).
+- `timon web parar` detiene el servidor.
+- La clave está en `data/web.json`. El enlace del QR la incluye: no lo compartas.
+  Fuera de casa usa Tailscale u otra VPN, no abras el puerto a Internet.
+
+## 11. Versión web opcional
 
 Para compartir una terminal por enlace o dictar con Google:
 
@@ -158,7 +176,7 @@ timon web parar
 
 No hace falta para la app nativa.
 
-## 11. Si algo falla
+## 12. Si algo falla
 
 | Síntoma | Causa probable |
 | --- | --- |
@@ -168,9 +186,11 @@ No hace falta para la app nativa.
 | El micrófono no graba | Revisa `pw-record`/`arecord` y los permisos de audio |
 | Un equipo SSH no conecta | Abre su **Terminal** y lee el error; revisa la clave, el puerto y `~/.ssh/config` |
 | «Sin sesiones tmux abiertas» | Instala `tmux` en el remoto o crea una con **Abrir tmux** |
+| El iPhone no abre Timón | Misma wifi y puerto 8096 permitido; fuera de casa, Tailscale |
+| El iPhone vuelve a pedir clave | Vuelve a abrir el enlace con `?clave=…` o usa la de `data/web.json` |
 | Quiero empezar de cero en tareas | Cierra la app y borra `data/tareas.json` |
 
-## 12. Desinstalar
+## 13. Desinstalar
 
 ```bash
 rm ~/.local/bin/timon
