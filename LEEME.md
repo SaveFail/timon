@@ -1,5 +1,8 @@
 # Timón · guía rápida
 
+Guía completa (instalación, pantallas, ventajas y problemas frecuentes):
+**[INSTALACION.md](INSTALACION.md)**.
+
 ## 1. Instalar
 
 ```bash

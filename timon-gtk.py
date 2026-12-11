@@ -805,6 +805,7 @@ class Ventana(Gtk.ApplicationWindow):
         barra.pack_start(enviar, False, False, 0)
         self.compose = barra
         self.notebook.connect("switch-page", lambda *_: self._actualizar_destino())
+        self.notebook.connect("notify::page", lambda *_: self._actualizar_destino())
         return barra
 
     def _terminal_destino(self):
@@ -2450,6 +2451,7 @@ class Ventana(Gtk.ApplicationWindow):
                 cuerpo.pack_start(tareas_lbl, False, False, 0)
             fila.pack_start(cuerpo, True, True, 0)
             abrir = Gtk.Button(label="Abrir")
+            abrir.set_valign(Gtk.Align.CENTER)
             abrir.connect("clicked", lambda _b, s=sesion: self._abrir_terminal_opencode(s))
             fila.pack_end(abrir, False, False, 0)
             self.lista_sesiones.pack_start(fila, False, False, 0)

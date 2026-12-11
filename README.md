@@ -4,9 +4,10 @@
 progreso, OpenCode e IA local en una ventana nativa de GTK3 con VTE. Sin
 navegador, sin Electron y sin servidores de por medio.
 
-<img src="capturas/nativa-tareas.png" alt="Tareas con pasos y progreso" width="820">
-<img src="capturas/nativa-terminal.png" alt="Terminal nativa con pestañas" width="820">
-<img src="capturas/nativa-completa.png" alt="Terminal a pantalla completa" width="820">
+**[Guía de instalación y uso](INSTALACION.md)** · [Guía rápida](LEEME.md) · [Qué hace](#qué-hace) · [Ventajas](#ventajas)
+
+<img src="capturas/01-terminal.png" alt="Timón con terminal real, pestañas y barra de chat" width="880">
+<img src="capturas/03-tareas.png" alt="Tareas por procesos, con pasos y progreso" width="880">
 
 ## Qué hace
 
@@ -43,6 +44,22 @@ navegador, sin Electron y sin servidores de por medio.
 - **Tareas terminadas en la barra lateral**: debajo de OpenCode, las últimas
   tareas cerradas con ✓, su proyecto y cuánto hace que se cerraron. Cada fila
   abre Tareas; se refresca sola y con ↻ relee `data/tareas.json`.
+
+## Ventajas
+
+- **Una sola ventana**: terminal real, tareas con progreso, IA local y sesiones
+  de OpenCode, sin navegador ni cambios de aplicación.
+- **Ligera**: unos 100 MB de RAM; sin Electron ni servidor web.
+- **Local**: la IA en Ollama, el dictado en Whisper y las tareas en un JSON tuyo.
+  Sin cuenta, sin nube, sin telemetría.
+- **Se maneja hablando o escribiendo**: la barra de chat teclea por ti en la
+  terminal activa, con dictado, y no rompe comandos.
+- **Nada se ejecuta solo**: la IA propone y tú pulsas Ejecutar.
+- **A tu gusto**: cuatro temas, tipografías, densidad, barra lateral y dos
+  terminales juntas.
+
+Las pantallas de cada parte, con el paso a paso, están en la
+**[guía de instalación y uso](INSTALACION.md)**.
 
 ## Lo que no hace
 
@@ -88,6 +105,9 @@ timon parar      # la cierra
 ```
 
 También se puede arrancar sin instalar: `./run.sh`.
+
+Requisitos, IA local, dictado, cada pantalla explicada y solución de problemas:
+**[guía de instalación y uso](INSTALACION.md)**.
 
 ## Atajos
 
@@ -263,6 +283,8 @@ local; el dictado, con `pw-record`/`arecord` y `whisper-ctranslate2`.
 ./pruebas.sh          # servidor web, corrección y parte nativa
 python3 pruebas-native.py
 ```
+
+Ahora mismo pasan 21 de 21 en las dos.
 
 ## Licencia
 
