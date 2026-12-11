@@ -4,6 +4,7 @@
 #   timon             abre la aplicación de escritorio
 #   timon terminal    abre directo en terminal a pantalla completa
 #   timon personalizar abre el panel de apariencia
+#   timon equipos     abre la vista de equipos por SSH
 #   timon estado      dependencias, servicios y memoria
 #   timon parar       cierra la aplicación (y el servidor web si está activo)
 #   timon web         abre la versión web opcional en el navegador
@@ -87,6 +88,13 @@ case "${1:-abrir}" in
       exit 1
     fi
     exec python3 "$NATIVO" --personalizar
+    ;;
+  equipos | ssh)
+    if ! dependencias_nativas; then
+      echo "Faltan python3-gi y gir1.2-vte-2.91." >&2
+      exit 1
+    fi
+    exec python3 "$NATIVO" --vista equipos
     ;;
   web)
     case "${2:-abrir}" in

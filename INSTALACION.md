@@ -20,6 +20,7 @@ instalación paso a paso, cada pantalla explicada, ventajas y problemas frecuent
 | GTK + VTE | `python3-gi` y `gir1.2-vte-2.91` |
 | Opcional: IA local | [Ollama](https://ollama.com) en `127.0.0.1:11434` |
 | Opcional: OpenCode | Su servidor local en `127.0.0.1:49374` |
+| Opcional: equipos | `openssh-client` en tu equipo y `tmux` en el remoto para las sesiones |
 | Opcional: dictado | `pw-record` (PipeWire) o `arecord` (ALSA) y `whisper-ctranslate2` |
 
 Solo las tres primeras filas son obligatorias. Sin Ollama, sin OpenCode y sin
@@ -89,6 +90,7 @@ bloqueo: es el tiempo del modelo local.
 | --- | --- |
 | `timon` | La ventana normal con barra lateral, cabecera y pestañas |
 | `timon terminal` | Directo a la terminal a pantalla completa |
+| `timon equipos` | La vista de equipos por SSH |
 | `timon personalizar` | La ventana con el panel de apariencia abierto |
 | `timon estado` | Dependencias, servicios y memoria usada (en la terminal) |
 | `timon parar` | Cierra la aplicación y el servidor web si estuviera activo |
@@ -106,7 +108,7 @@ Desde el menú de aplicaciones: **Timón** y **Timón terminal**.
 | `Ctrl` + `Shift` + `D` | Dos terminales juntas (horizontal o vertical) |
 | `Ctrl` + `Shift` + `F` o `F11` | Pantalla completa (se sale con el botón flotante o la misma tecla) |
 | `Ctrl` + `B` | Mostrar u ocultar la barra lateral |
-| `Ctrl` + `Tab` / `Alt` + `1…4` | Cambiar de pantalla: Terminal, Tareas, IA local, OpenCode |
+| `Ctrl` + `Tab` / `Alt` + `1…5` | Cambiar de pantalla: Terminal, Tareas, IA local, OpenCode, Equipos |
 | `Ctrl` + `PageUp` / `PageDown` | Cambiar de pestaña de terminal |
 | `Enter` en la barra de chat | Enviar la instrucción a la terminal activa |
 
@@ -226,7 +228,43 @@ Chat con los modelos de Ollama en streaming, sin enviar nada fuera del equipo.
 - Con el cursor en una pestaña de OpenCode, la barra de chat de la terminal sirve
   para escribirle instrucciones sin tocar el teclado de la TUI.
 
-### 5.9 Personalizar
+### 5.9 Equipos por SSH
+
+<img src="capturas/10-equipos.png" alt="Equipos por SSH con sesiones tmux y terminal remota" width="900">
+
+La vista **Equipos** (menú lateral, `timon equipos` o `Alt` + `5`) reúne tus
+máquinas en la misma ventana:
+
+- **Añadir equipo** pide nombre, host o IP, usuario, puerto y la clave privada
+  (opcional). **Importar `~/.ssh/config`** trae los `Host` que ya usas, con su
+  `HostName`, `User`, `Port` e `IdentityFile`.
+- **Probar conexión** lanza `ssh ... true` en segundo plano con `BatchMode` para
+  no quedarse pidiendo contraseña. Usa tu agente SSH.
+- **Terminal** abre una pestaña VTE con `ssh` interactivo; allí sí puedes
+  escribir la contraseña o la frase de la clave.
+- **Sesiones tmux** consulta `tmux list-sessions` y muestra nombre, ventanas y si
+  la sesión está en uso. **Enganchar** entra con
+  `tmux new-session -A -s <nombre>`: retoma la sesión sin cerrarla.
+- **Abrir tmux** crea o retoma la sesión con el nombre que escribas. Así un CLI
+  remoto (por ejemplo `opencode` o una compilación) sigue vivo aunque cierres
+  Timón; al volver a entrar, la sesión está donde la dejaste.
+- En la **barra lateral** aparece **EQUIPOS** con las primeras cuatro máquinas;
+  un clic abre su terminal. El **+** añade una nueva.
+
+Los equipos se guardan en `data/maquinas.json`:
+
+```json
+[{"id": "mq1a2b3c", "nombre": "Servidor", "host": "203.0.113.10",
+  "usuario": "root", "puerto": 22, "clave": "~/.ssh/id_ed25519"}]
+```
+
+No se guardan contraseñas ni frases de clave: la autenticación la resuelven
+`ssh`, tu agente y `~/.ssh`. Para que funcionen las sesiones, el equipo remoto
+necesita `tmux` (`sudo apt install tmux`). Si el remoto no tiene la clave del
+equipo en `known_hosts`, la primera conexión pedirá confirmarla en la pestaña de
+la terminal.
+
+### 5.10 Personalizar
 
 <img src="capturas/08-personalizar.png" alt="Panel de apariencia" width="620">
 
@@ -238,7 +276,7 @@ Chat con los modelos de Ollama en streaming, sin enviar nada fuera del equipo.
 - Todo con vista previa y guardado automático en `data/config.json`.
   **Restablecer** vuelve al tema original.
 
-### 5.10 Dictado
+### 5.11 Dictado
 
 El micrófono de la cabecera, el de la barra de la terminal, el del aviso y el
 del chat de IA graban, transcriben con Whisper en local y colocan el texto donde
@@ -249,9 +287,9 @@ Modelo por defecto: `small`; se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 
 ## 6. Ventajas
 
-- **Una sola ventana para trabajar.** Terminal, tareas con progreso, IA local y
-  tus sesiones de OpenCode en el mismo sitio, sin cambiar de aplicación ni de
-  pestaña del navegador.
+- **Una sola ventana para trabajar.** Terminal, tareas con progreso, IA local,
+  tus sesiones de OpenCode y los equipos remotos por SSH en el mismo sitio, sin
+  cambiar de aplicación ni de pestaña del navegador.
 - **Ligero de verdad.** Unos 100 MB de RAM en marcha. No hay Electron, ni
   navegador embebido, ni servidor web de por medio.
 - **Terminal real.** VTE, el mismo motor que usa GNOME Terminal: `vim`, `htop`,
@@ -281,6 +319,8 @@ Modelo por defecto: `small`; se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 | «OpenCode sin respuesta» | Servidor apagado o clave distinta | Revisa el servidor en `127.0.0.1:49374` y `~/.config/opencode/service.json` |
 | El micrófono no graba | Falta grabador o permiso | Instala `alsa-utils` o revisa `pw-record`; comprueba el permiso de micrófono del escritorio |
 | «No pude transcribir» | Whisper no está instalado | `uv tool install whisper-ctranslate2` |
+| Un equipo SSH no conecta | Clave, puerto o `known_hosts` | Abre su **Terminal** y lee el error de `ssh`; revisa `~/.ssh/config` |
+| «Sin sesiones tmux abiertas» | El remoto no tiene tmux o no hay sesiones | Instala `tmux` en el equipo o crea una con **Abrir tmux** |
 | No aparece la barra de chat | Ventana vieja abierta | Cierra Timón y vuelve a abrirlo |
 | Quiero empezar de cero en tareas | Datos de prueba | Cierra la app y borra `data/tareas.json` |
 | La IA tarda mucho | Modelo de 14B en CPU | Usa uno más pequeño en el selector o espera: es local |

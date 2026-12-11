@@ -22,6 +22,7 @@ sudo apt install python3-gi gir1.2-vte-2.91
 ```bash
 timon            # ventana normal
 timon terminal   # terminal a pantalla completa
+timon equipos    # vista de equipos por SSH
 ```
 
 Con el lanzador del menú se abre igual. La app no usa navegador.
@@ -112,12 +113,32 @@ cuando la IA termina con una pregunta y para los recordatorios. En el aviso:
   abre en una pestaña.
 - La **barra lateral** (debajo de OpenCode) muestra las **tareas terminadas de
   Timón**, no las sesiones: es donde vive tu trabajo, no el del CLI.
-- En el CLI de OpenCode la barra lateral está oculta y las pestañas de sesión
-  desactivadas (`cli.json` → `tabs.mode: off`), así que esa lista no se duplica
-  dentro del CLI. Para volver atrás, `tabs.mode: auto`.
+- En el CLI de OpenCode la **barra lateral y las pestañas de sesión siguen en
+  automático** (`cli.json` → `session.sidebar: auto`, `tabs.mode: auto`). No las
+  ocultes: son preferencia del usuario.
 - **Nueva sesión** abre `opencode` en tu carpeta personal.
 
-## 8. Dictado
+## 8. Equipos por SSH
+
+La vista **Equipos** (menú lateral o `timon equipos`) sirve para trabajar en
+otras máquinas sin salir de Timón:
+
+- **Añadir equipo**: nombre, host o IP, usuario, puerto y clave privada opcional.
+  **Importar `~/.ssh/config`** trae los `Host` que ya usas.
+- **Probar conexión** comprueba la clave en segundo plano.
+- **Terminal** abre una pestaña con `ssh` en ese equipo (si pide contraseña, se
+  escribe ahí).
+- **Sesiones tmux** lista las sesiones remotas con sus ventanas y si están en
+  uso; **Enganchar** entra con `tmux new-session -A -s <sesión>`.
+- **Abrir tmux** crea (o retoma) una sesión con el nombre que escribas. Sirve
+  para dejar un CLI remoto vivo aunque cierres Timón.
+
+No se guardan contraseñas: solo `data/maquinas.json` con host, usuario, puerto y
+ruta de clave. La autenticación la resuelven `ssh`, tu agente y `~/.ssh`. En la
+barra lateral aparece **EQUIPOS** con las primeras cuatro máquinas; un clic abre
+su terminal.
+
+## 9. Dictado
 
 - El micrófono de la cabecera, del campo de tareas o de la IA graba con
   `pw-record`/`arecord`.
@@ -126,7 +147,7 @@ cuando la IA termina con una pregunta y para los recordatorios. En el aviso:
   que usaste; si no hay campo, se copia al portapapeles.
 - Modelo: `small` por defecto. Se cambia con `TIMON_WHISPER_MODELO=medium timon`.
 
-## 9. Versión web opcional
+## 10. Versión web opcional
 
 Para compartir una terminal por enlace o dictar con Google:
 
@@ -137,7 +158,7 @@ timon web parar
 
 No hace falta para la app nativa.
 
-## 10. Si algo falla
+## 11. Si algo falla
 
 | Síntoma | Causa probable |
 | --- | --- |
@@ -145,9 +166,11 @@ No hace falta para la app nativa.
 | «Ollama parado» | Arranca Ollama; el resto sigue funcionando |
 | «OpenCode sin respuesta» | Revisa el servidor y `~/.config/opencode/service.json` |
 | El micrófono no graba | Revisa `pw-record`/`arecord` y los permisos de audio |
+| Un equipo SSH no conecta | Abre su **Terminal** y lee el error; revisa la clave, el puerto y `~/.ssh/config` |
+| «Sin sesiones tmux abiertas» | Instala `tmux` en el remoto o crea una con **Abrir tmux** |
 | Quiero empezar de cero en tareas | Cierra la app y borra `data/tareas.json` |
 
-## 11. Desinstalar
+## 12. Desinstalar
 
 ```bash
 rm ~/.local/bin/timon

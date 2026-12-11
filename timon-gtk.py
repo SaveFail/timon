@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.request
 import uuid
 from pathlib import Path
@@ -161,6 +163,193 @@ def guardar_decisiones(decisiones: list[dict]) -> None:
 
 def ahora() -> float:
     return time.time()
+
+
+# ─────────────────────────── equipos (SSH) ───────────────────────────
+
+MAQUINAS = DATOS / "maquinas.json"
+SSH_CONFIG = CASA / ".ssh/config"
+
+
+def leer_maquinas() -> list[dict]:
+    """Equipos guardados por el usuario (data/maquinas.json)."""
+    try:
+        datos = json.loads(MAQUINAS.read_text("utf-8"))
+        if isinstance(datos, list):
+            equipos = []
+            for crudo in datos:
+                if not isinstance(crudo, dict) or not crudo.get("host"):
+                    continue
+                try:
+                    equipos.append(normalizar_maquina(crudo))
+                except ValueError:
+                    continue
+            return equipos
+    except Exception:
+        pass
+    return []
+
+
+def guardar_maquinas(maquinas: list[dict]) -> None:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    temporal = MAQUINAS.with_suffix(".tmp")
+    temporal.write_text(json.dumps(maquinas, ensure_ascii=False, indent=1), "utf-8")
+    os.replace(temporal, MAQUINAS)
+
+
+def normalizar_maquina(datos: dict, base: dict | None = None) -> dict:
+    m = dict(base or {})
+    host = str(datos.get("host", m.get("host", "")) or "").strip()
+    if not host:
+        raise ValueError("El equipo necesita un host o una IP.")
+    nombre = str(datos.get("nombre", m.get("nombre", "")) or "").strip()
+    m["nombre"] = (nombre or host)[:80]
+    m["host"] = host[:255]
+    m["usuario"] = str(datos.get("usuario", m.get("usuario", "")) or "").strip()[:80]
+    m["clave"] = str(datos.get("clave", m.get("clave", "")) or "").strip()[:500]
+    try:
+        puerto = int(datos.get("puerto", m.get("puerto", 22)) or 22)
+    except (TypeError, ValueError):
+        puerto = 22
+    m["puerto"] = min(65535, max(1, puerto))
+    m["id"] = str(m.get("id") or ("mq" + uuid.uuid4().hex[:6]))
+    return m
+
+
+def hosts_ssh_config(ruta: Path | None = None) -> list[dict]:
+    """Lee ~/.ssh/config y devuelve los Host usables (sin comodines)."""
+    ruta = Path(ruta) if ruta else SSH_CONFIG
+    try:
+        lineas = ruta.read_text("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    equipos: list[dict] = []
+    actual: dict | None = None
+
+    def cerrar():
+        if not actual or not actual.get("_alias"):
+            return
+        for alias in actual["_alias"]:
+            if any(c in alias for c in "*?!") or not alias.strip():
+                continue
+            equipos.append({
+                "nombre": alias,
+                "host": actual.get("host") or alias,
+                "usuario": actual.get("usuario", ""),
+                "puerto": actual.get("puerto", 22),
+                "clave": actual.get("clave", ""),
+            })
+
+    for cruda in lineas:
+        linea = cruda.split("#", 1)[0].strip()
+        if not linea:
+            continue
+        partes = linea.split(None, 1)
+        clave = partes[0].lower()
+        valor = partes[1].strip() if len(partes) > 1 else ""
+        if clave == "host":
+            cerrar()
+            actual = {"_alias": [v for v in valor.split() if v]}
+        elif clave == "match":
+            cerrar()
+            actual = None
+        elif actual is None:
+            continue
+        elif clave == "hostname":
+            actual["host"] = valor
+        elif clave == "user":
+            actual["usuario"] = valor
+        elif clave == "port":
+            try:
+                actual["puerto"] = int(valor)
+            except ValueError:
+                actual["puerto"] = 22
+        elif clave == "identityfile" and not actual.get("clave"):
+            actual["clave"] = (valor.replace("%d", str(CASA))
+                               .replace("%u", os.environ.get("USER", ""))
+                               .strip('"\''))
+    cerrar()
+    return equipos
+
+
+def argv_ssh(maquina: dict, remoto: list[str] | None = None,
+             batch: bool = False) -> list[str]:
+    """Orden para ssh: shell interactiva o un comando remoto (p. ej. tmux)."""
+    host = str(maquina.get("host", "")).strip()
+    usuario = str(maquina.get("usuario", "")).strip()
+    destino = f"{usuario}@{host}" if usuario else host
+    argv = ["ssh", "-o", "ServerAliveInterval=30", "-o", "ConnectTimeout=8"]
+    if batch:
+        argv += ["-o", "BatchMode=yes"]
+    try:
+        puerto = int(maquina.get("puerto") or 22)
+    except (TypeError, ValueError):
+        puerto = 22
+    if puerto != 22:
+        argv += ["-p", str(puerto)]
+    clave = str(maquina.get("clave") or "").strip()
+    if clave:
+        clave = os.path.expanduser(clave)
+        if os.path.isfile(clave):
+            argv += ["-i", clave]
+    if remoto:
+        argv.append("-t")
+    argv.append(destino)
+    if remoto:
+        argv.extend(remoto)
+    return argv
+
+
+def nombre_tmux(nombre: str) -> str:
+    """Nombre de sesión tmux válido (letras, números, guion y guion bajo)."""
+    base = unicodedata.normalize("NFKD", str(nombre or "").strip())
+    base = "".join(c for c in base if not unicodedata.combining(c))
+    limpio = re.sub(r"[^A-Za-z0-9_.-]+", "-", base).strip("-.")
+    return (limpio or "timon")[:60]
+
+
+def analizar_tmux(salida: str) -> list[dict]:
+    """Convierte la salida de `tmux list-sessions -F` en sesiones."""
+    sesiones = []
+    for linea in (salida or "").splitlines():
+        if not linea.strip():
+            continue
+        campos = linea.split("\t")
+        nombre = campos[0].strip() if campos else ""
+        if not nombre:
+            continue
+        try:
+            ventanas = int(campos[2]) if len(campos) > 2 else 0
+        except ValueError:
+            ventanas = 0
+        adjunta = campos[1].strip() if len(campos) > 1 else ""
+        sesiones.append({"nombre": nombre, "ventanas": ventanas,
+                         "adjunta": adjunta not in ("", "0")})
+    return sesiones
+
+
+def mensaje_ssh_error(texto: str) -> str:
+    """Traduce los fallos de ssh/tmux a algo que el usuario pueda accionar."""
+    bajo = (texto or "").lower()
+    if "permission denied" in bajo:
+        return "El equipo rechazó la conexión. Revisa la clave y tu agente SSH."
+    if "host key verification failed" in bajo:
+        return "La clave del equipo no coincide. Revisa ~/.ssh/known_hosts."
+    if "could not resolve hostname" in bajo or "name or service not known" in bajo:
+        return "No encuentro ese host. Revisa el nombre o la IP."
+    if "no route to host" in bajo or "network is unreachable" in bajo:
+        return "No hay ruta hasta ese equipo. ¿Está en la misma red?"
+    if "connection refused" in bajo:
+        return "El equipo rechazó la conexión en ese puerto."
+    if "timed out" in bajo or "timeout" in bajo:
+        return "El equipo no respondió a tiempo."
+    if "tmux: command not found" in bajo or "tmux: not found" in bajo:
+        return "El equipo no tiene tmux instalado. Instálalo para ver sus sesiones."
+    if "tmux" in bajo and ("no server running" in bajo or "no sessions" in bajo
+                           or "no such file or directory" in bajo):
+        return "Sin sesiones tmux abiertas. Escribe un nombre arriba para crear una."
+    lineas = [linea for linea in (texto or "").strip().splitlines() if linea.strip()]
+    return lineas[-1] if lineas else "No pude consultar el equipo."
 
 
 def escapar(texto: str) -> str:
@@ -484,6 +673,7 @@ class Ventana(Gtk.ApplicationWindow):
         self.cfg = cargar_config()
         self.sesion_inicio = time.time()
         self.tareas = leer_tareas()
+        self.maquinas = leer_maquinas()
         self.terminales: list[dict] = []
         self.sesiones: list[dict] = []
         self.paneles_split: list[dict] = []
@@ -589,6 +779,8 @@ class Ventana(Gtk.ApplicationWindow):
         self._nav("tareas", "Tareas", "view-list-symbolic")
         self._nav("ia", "IA local", "applications-science-symbolic")
         self._nav("opencode", "OpenCode", "system-run-symbolic")
+        self._nav("equipos", "Equipos", icono_disponible(
+            ["folder-remote-symbolic", "network-server-symbolic", "computer-symbolic"]))
 
         self.rail_tareas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         con_estilo(self.rail_tareas, "rail-opencode")
@@ -615,6 +807,31 @@ class Ventana(Gtk.ApplicationWindow):
         self.rail.pack_start(self.rail_tareas, False, False, 0)
         self._hay_terminadas = False
 
+        self.rail_equipos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        con_estilo(self.rail_equipos, "rail-opencode")
+        self.rail_equipos.set_margin_start(22)
+        self.rail_equipos.set_margin_end(10)
+        self.rail_equipos.set_margin_top(4)
+        cabecera_eq = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.rail_equipos_titulo = Gtk.Button(label="EQUIPOS")
+        con_estilo(self.rail_equipos_titulo, "rail-sub-refresh")
+        self.rail_equipos_titulo.set_relief(Gtk.ReliefStyle.NONE)
+        self.rail_equipos_titulo.set_tooltip_text("Equipos por SSH")
+        self.rail_equipos_titulo.connect("clicked", lambda *_: self.ir("equipos"))
+        cabecera_eq.pack_start(self.rail_equipos_titulo, True, True, 0)
+        anadir_eq = Gtk.Button(label="＋")
+        con_estilo(anadir_eq, "rail-sub-refresh")
+        anadir_eq.set_relief(Gtk.ReliefStyle.NONE)
+        anadir_eq.set_tooltip_text("Añadir un equipo")
+        anadir_eq.connect("clicked", lambda *_: self.dialogo_equipo(None))
+        cabecera_eq.pack_end(anadir_eq, False, False, 0)
+        self.rail_equipos.pack_start(cabecera_eq, False, False, 0)
+        self.rail_equipos_lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.rail_equipos.pack_start(self.rail_equipos_lista, False, False, 0)
+        self.rail_equipos.set_no_show_all(True)
+        self.rail_equipos.hide()
+        self.rail.pack_start(self.rail_equipos, False, False, 0)
+
         relleno = Gtk.Box()
         self.rail.pack_start(relleno, True, True, 0)
 
@@ -636,6 +853,7 @@ class Ventana(Gtk.ApplicationWindow):
         self.stack.add_named(self._vista_tareas(), "tareas")
         self.stack.add_named(self._vista_ia(), "ia")
         self.stack.add_named(self._vista_opencode(), "opencode")
+        self.stack.add_named(self._vista_equipos(), "equipos")
 
         self.overlay = Gtk.Overlay()
         self.overlay.add(self.stack)
@@ -736,12 +954,13 @@ class Ventana(Gtk.ApplicationWindow):
         self.botones_nav[clave] = boton
 
     def ir(self, vista: str):
-        if vista not in {"terminal", "tareas", "ia", "opencode"}:
+        if vista not in {"terminal", "tareas", "ia", "opencode", "equipos"}:
             return
         self.vista = vista
         self.stack.set_visible_child_name(vista)
         self.hb.set_subtitle({"terminal": "Terminal", "tareas": "Tareas",
-                              "ia": "IA local", "opencode": "OpenCode"}[vista])
+                              "ia": "IA local", "opencode": "OpenCode",
+                              "equipos": "Equipos por SSH"}[vista])
         for clave, boton in self.botones_nav.items():
             contexto = boton.get_style_context()
             if clave == vista:
@@ -754,6 +973,8 @@ class Ventana(Gtk.ApplicationWindow):
             self.cargar_modelos()
         elif vista == "opencode":
             self.cargar_sesiones()
+        elif vista == "equipos":
+            self.recargar_equipos()
         elif vista == "terminal":
             if self.stack_terminal.get_visible_child_name() == "dividida":
                 self._enfocar_split()
@@ -1226,8 +1447,9 @@ class Ventana(Gtk.ApplicationWindow):
                 self.notebook.set_current_page((actual + (1 if tecla == "Page_Down" else -1)) % paginas)
                 self._enfocar_terminal()
             return True
-        if alt and tecla in ("1", "2", "3", "4"):
-            self.ir({"1": "terminal", "2": "tareas", "3": "ia", "4": "opencode"}[tecla])
+        if alt and tecla in ("1", "2", "3", "4", "5"):
+            self.ir({"1": "terminal", "2": "tareas", "3": "ia", "4": "opencode",
+                     "5": "equipos"}[tecla])
             return True
         if alt and tecla in ("Left", "Right"):
             paginas = self.notebook.get_n_pages()
@@ -2469,6 +2691,401 @@ class Ventana(Gtk.ApplicationWindow):
             argv = [str(OPENCODE_BIN)] if OPENCODE_BIN.exists() else ["opencode"]
             self.nueva_terminal("OpenCode", str(CASA), argv)
 
+    # ── equipos por SSH ─────────────────────────────────────
+    def _vista_equipos(self) -> Gtk.Widget:
+        caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caja.set_margin_start(24)
+        caja.set_margin_end(24)
+        caja.set_margin_top(16)
+        caja.set_margin_bottom(16)
+
+        barra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.equipos_resumen = Gtk.Label()
+        self.equipos_resumen.set_xalign(0)
+        con_estilo(self.equipos_resumen, "resumen")
+        barra.pack_start(self.equipos_resumen, True, True, 0)
+        importar = Gtk.Button(label="Importar ~/.ssh/config")
+        importar.set_tooltip_text("Trae los Host que ya usas en la terminal")
+        importar.connect("clicked", lambda *_: self._importar_equipos())
+        barra.pack_end(importar, False, False, 0)
+        anadir = Gtk.Button(label="Añadir equipo")
+        con_estilo(anadir, "primario")
+        anadir.connect("clicked", lambda *_: self.dialogo_equipo(None))
+        barra.pack_end(anadir, False, False, 0)
+        caja.pack_start(barra, False, False, 0)
+
+        ayuda = etiqueta(
+            "Terminales y sesiones tmux en otras máquinas. Usa tus claves SSH: "
+            "Timón no guarda contraseñas.", "nota")
+        ayuda.set_line_wrap(True)
+        caja.pack_start(ayuda, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self.lista_equipos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroll.add(self.lista_equipos)
+        caja.pack_start(scroll, True, True, 0)
+
+        self.equipos_vacio = etiqueta(
+            "Aún no hay equipos. Añade uno o importa los de ~/.ssh/config.", "vacio")
+        self.equipos_vacio.set_xalign(0.5)
+        caja.pack_start(self.equipos_vacio, False, False, 0)
+        self.recargar_equipos()
+        return caja
+
+    def recargar_equipos(self):
+        if not hasattr(self, "lista_equipos"):
+            return
+        self.maquinas = leer_maquinas()
+        for hijo in self.lista_equipos.get_children():
+            hijo.destroy()
+        for maquina in self.maquinas:
+            self.lista_equipos.pack_start(self._tarjeta_equipo(maquina), False, False, 0)
+        self.lista_equipos.show_all()
+        self.equipos_vacio.set_visible(not self.maquinas)
+        cuenta = len(self.maquinas)
+        self.equipos_resumen.set_markup(
+            f"<span size='x-large' weight='bold' foreground='{self.cfg['texto']}'>{cuenta}</span>"
+            f"<span foreground='{self.cfg['tenue']}'>&#160;"
+            f"{'equipo' if cuenta == 1 else 'equipos'}</span>"
+            f"<span foreground='{self.cfg['borde']}'>&#160;&#160;·&#160;&#160;</span>"
+            f"<span foreground='{self.cfg['tenue']}'>por SSH</span>")
+        self._pintar_rail_equipos()
+
+    def _destino_equipo(self, maquina: dict) -> str:
+        usuario = maquina.get("usuario") or ""
+        host = maquina.get("host", "")
+        destino = f"{usuario}@{host}" if usuario else host
+        puerto = maquina.get("puerto") or 22
+        return f"{destino}:{puerto}" if int(puerto) != 22 else destino
+
+    def _tarjeta_equipo(self, maquina: dict) -> Gtk.Widget:
+        tarjeta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        con_estilo(tarjeta, "tarjeta")
+
+        cab = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        nombre = Gtk.Label()
+        nombre.set_xalign(0)
+        nombre.set_markup(f"<span weight='600'>{escapar(maquina.get('nombre', ''))}</span>")
+        cab.pack_start(nombre, False, False, 0)
+        clave = maquina.get("clave") or ""
+        detalle = self._destino_equipo(maquina)
+        if clave:
+            detalle += f"   ·   {clave.replace(str(CASA), '~')}"
+        cab.pack_start(etiqueta(detalle, "nota"), True, True, 0)
+        tarjeta.pack_start(cab, False, False, 0)
+
+        acciones = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        terminal = Gtk.Button(label="Terminal")
+        terminal.set_tooltip_text("Abrir una shell interactiva en este equipo")
+        terminal.connect("clicked", lambda *_: self._abrir_ssh(maquina))
+        acciones.pack_start(terminal, False, False, 0)
+
+        sesiones_caja = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        ver = Gtk.Button(label="Sesiones tmux")
+        ver.set_tooltip_text("Listar y abrir las sesiones tmux del equipo")
+        ver.connect("clicked", lambda *_: self._cargar_tmux(maquina, sesiones_caja))
+        acciones.pack_start(ver, False, False, 0)
+
+        copiar = icono_boton("edit-copy-symbolic", "Copiar el comando ssh")
+        copiar.connect("clicked", lambda *_: self._copiar_ssh(maquina))
+        acciones.pack_start(copiar, False, False, 0)
+        acciones.pack_start(Gtk.Box(), True, True, 0)
+        editar = icono_boton("document-edit-symbolic", "Editar el equipo")
+        editar.connect("clicked", lambda *_: self.dialogo_equipo(maquina))
+        acciones.pack_end(editar, False, False, 0)
+        quitar = icono_boton("edit-delete-symbolic", "Quitar el equipo de Timón")
+        quitar.connect("clicked", lambda *_: self._quitar_equipo(maquina))
+        acciones.pack_end(quitar, False, False, 0)
+        tarjeta.pack_start(acciones, False, False, 0)
+
+        nueva = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        entrada = Gtk.Entry()
+        entrada.set_placeholder_text(f"Sesión tmux nueva (por defecto {nombre_tmux(maquina.get('nombre'))})")
+        entrada.set_hexpand(True)
+        entrada.connect("activate", lambda *_: self._abrir_tmux(
+            maquina, entrada.get_text() or maquina.get("nombre")))
+        abrir_tmux = Gtk.Button(label="Abrir tmux")
+        abrir_tmux.set_tooltip_text("Crea la sesión si no existe y se engancha a ella")
+        abrir_tmux.connect("clicked", lambda *_: self._abrir_tmux(
+            maquina, entrada.get_text() or maquina.get("nombre")))
+        nueva.pack_start(entrada, True, True, 0)
+        nueva.pack_start(abrir_tmux, False, False, 0)
+        tarjeta.pack_start(nueva, False, False, 0)
+
+        tarjeta.pack_start(sesiones_caja, False, False, 0)
+        return tarjeta
+
+    def _abrir_ssh(self, maquina: dict, remoto: list[str] | None = None,
+                   titulo: str | None = None):
+        self.ir("terminal")
+        argv = argv_ssh(maquina, remoto)
+        nombre = titulo or f"SSH · {maquina.get('nombre', maquina.get('host', ''))}"
+        self.nueva_terminal(nombre[:30], str(CASA), argv)
+        self.avisar(f"Abriendo {self._destino_equipo(maquina)}…")
+
+    def _abrir_tmux(self, maquina: dict, nombre: str):
+        sesion = nombre_tmux(nombre)
+        self._abrir_ssh(maquina, ["tmux", "new-session", "-A", "-s", sesion],
+                        f"tmux · {sesion}")
+
+    def _copiar_ssh(self, maquina: dict):
+        comando = " ".join(shlex.quote(parte) for parte in argv_ssh(maquina))
+        try:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(comando, -1)
+            self.avisar("Comando ssh copiado.")
+        except Exception as error:
+            self.avisar(f"No pude copiar: {error}", malo=True)
+
+    def _cargar_tmux(self, maquina: dict, caja: Gtk.Box):
+        for hijo in caja.get_children():
+            hijo.destroy()
+        aviso = etiqueta("Consultando sesiones tmux…", "nota")
+        caja.pack_start(aviso, False, False, 0)
+        caja.show_all()
+        argv = argv_ssh(maquina, ["tmux", "list-sessions", "-F",
+                                  "#{session_name}\t#{session_attached}\t#{session_windows}"],
+                        batch=True)
+
+        def trabajo():
+            try:
+                resultado = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+                GLib.idle_add(self._pintar_tmux, caja, maquina, resultado.returncode,
+                              resultado.stdout or "", resultado.stderr or "")
+            except (OSError, subprocess.TimeoutExpired) as error:
+                GLib.idle_add(self._pintar_tmux, caja, maquina, -1, "", str(error))
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _pintar_tmux(self, caja: Gtk.Box, maquina: dict, codigo: int,
+                     salida: str, error: str):
+        if caja.get_parent() is None:
+            return False
+        for hijo in caja.get_children():
+            hijo.destroy()
+        if codigo != 0:
+            mensaje = mensaje_ssh_error(error or salida)
+            nota = etiqueta(mensaje, "nota")
+            nota.set_line_wrap(True)
+            caja.pack_start(nota, False, False, 0)
+        else:
+            sesiones = analizar_tmux(salida)
+            if not sesiones:
+                caja.pack_start(etiqueta(
+                    "Sin sesiones tmux abiertas. Escribe un nombre arriba para crear una.",
+                    "nota"), False, False, 0)
+            for sesion in sesiones:
+                fila = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                punto = Gtk.Label()
+                punto.set_markup("<span foreground='#9dc08b'>●</span>"
+                                 if sesion["adjunta"] else
+                                 "<span foreground='#a08a73'>○</span>")
+                fila.pack_start(punto, False, False, 0)
+                titulo = Gtk.Label()
+                titulo.set_xalign(0)
+                titulo.set_markup(f"<span weight='500'>{escapar(sesion['nombre'])}</span>"
+                                  f"<span foreground='{self.cfg['tenue']}'>"
+                                  f"   {sesion['ventanas']} ventana"
+                                  f"{'s' if sesion['ventanas'] != 1 else ''}"
+                                  f"{' · en uso' if sesion['adjunta'] else ''}</span>")
+                fila.pack_start(titulo, True, True, 0)
+                abrir = Gtk.Button(label="Enganchar")
+                abrir.connect("clicked", lambda _b, s=sesion: self._abrir_ssh(
+                    maquina, ["tmux", "new-session", "-A", "-s", s["nombre"]],
+                    f"tmux · {s['nombre']}"))
+                fila.pack_end(abrir, False, False, 0)
+                caja.pack_start(fila, False, False, 0)
+        caja.show_all()
+        return False
+
+    def _importar_equipos(self):
+        encontrados = hosts_ssh_config()
+        if not encontrados:
+            self.avisar("No hay Host usables en ~/.ssh/config.", malo=True)
+            return
+        equipos = leer_maquinas()
+        existentes = {(m.get("host"), m.get("usuario", ""), int(m.get("puerto") or 22))
+                      for m in equipos}
+        nuevos = 0
+        for dato in encontrados:
+            llave = (dato.get("host"), dato.get("usuario", ""), int(dato.get("puerto") or 22))
+            if llave in existentes:
+                continue
+            equipos.append(normalizar_maquina(dato))
+            existentes.add(llave)
+            nuevos += 1
+        guardar_maquinas(equipos)
+        self.recargar_equipos()
+        self.avisar(f"Importados {nuevos} equipo{'s' if nuevos != 1 else ''}."
+                    if nuevos else "Ya estaban todos los equipos del SSH config.")
+
+    def _quitar_equipo(self, maquina: dict):
+        confirmar = Gtk.MessageDialog(
+            transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text=f"¿Quitar «{maquina.get('nombre')}» de Timón?")
+        confirmar.format_secondary_text("No se toca nada en el equipo remoto ni tus claves SSH.")
+        respuesta = confirmar.run()
+        confirmar.destroy()
+        if respuesta != Gtk.ResponseType.YES:
+            return
+        equipos = [m for m in leer_maquinas() if m.get("id") != maquina.get("id")]
+        guardar_maquinas(equipos)
+        self.recargar_equipos()
+        self.avisar("Equipo quitado.")
+
+    def dialogo_equipo(self, maquina: dict | None):
+        dialogo = Gtk.Dialog(title="Editar equipo" if maquina else "Nuevo equipo",
+                             transient_for=self, modal=True)
+        dialogo.set_default_size(540, 460)
+        dialogo.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        guardar = dialogo.add_button("Guardar", Gtk.ResponseType.OK)
+        caja = dialogo.get_content_area()
+        caja.set_spacing(8)
+        caja.set_margin_start(18)
+        caja.set_margin_end(18)
+        caja.set_margin_top(12)
+        caja.set_margin_bottom(8)
+
+        configurados = hosts_ssh_config()
+        if configurados:
+            caja.pack_start(etiqueta("Copiar de ~/.ssh/config", "rotulo"), False, False, 0)
+            combo = Gtk.ComboBoxText()
+            combo.append("", "— elegir un Host —")
+            for indice, equipo in enumerate(configurados):
+                combo.append(str(indice), f"{equipo['nombre']} · {equipo['host']}")
+            combo.set_active(0)
+            caja.pack_start(combo, False, False, 0)
+        else:
+            combo = None
+
+        def campo(rotulo, valor="", placeholder=""):
+            caja.pack_start(etiqueta(rotulo, "rotulo"), False, False, 0)
+            entrada = Gtk.Entry()
+            entrada.set_text(valor)
+            if placeholder:
+                entrada.set_placeholder_text(placeholder)
+            entrada.connect("focus-in-event", self._recordar_editable)
+            caja.pack_start(entrada, False, False, 0)
+            return entrada
+
+        base = maquina or {}
+        nombre = campo("Nombre", base.get("nombre", ""), "Mi servidor")
+        host = campo("Host o IP", base.get("host", ""), "198.199.85.147")
+        usuario = campo("Usuario", base.get("usuario", ""), "root")
+        puerto = campo("Puerto", str(base.get("puerto", 22) or 22), "22")
+        clave = campo("Clave privada (opcional)", base.get("clave", ""),
+                      "~/.ssh/id_ed25519")
+
+        if combo is not None:
+            def prefill(*_):
+                indice = combo.get_active_id()
+                if not indice:
+                    return
+                dato = configurados[int(indice)]
+                nombre.set_text(dato.get("nombre", ""))
+                host.set_text(dato.get("host", ""))
+                usuario.set_text(dato.get("usuario", ""))
+                puerto.set_text(str(dato.get("puerto", 22)))
+                clave.set_text(dato.get("clave", ""))
+            combo.connect("changed", prefill)
+
+        prueba = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        probar = Gtk.Button(label="Probar conexión")
+        estado_prueba = etiqueta("Usa tu agente SSH; si pide contraseña, abre la terminal.", "nota")
+        estado_prueba.set_line_wrap(True)
+        prueba.pack_start(probar, False, False, 0)
+        prueba.pack_start(estado_prueba, True, True, 0)
+        caja.pack_start(prueba, False, False, 4)
+
+        def probar_conexion(*_):
+            try:
+                dato = normalizar_maquina({
+                    "nombre": nombre.get_text(), "host": host.get_text(),
+                    "usuario": usuario.get_text(), "puerto": puerto.get_text(),
+                    "clave": clave.get_text()}, base)
+            except ValueError as error:
+                estado_prueba.set_text(str(error))
+                return
+            estado_prueba.set_text("Probando…")
+            argv = argv_ssh(dato, ["true"], batch=True)
+
+            def trabajo():
+                try:
+                    resultado = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+                    if resultado.returncode == 0:
+                        mensaje = "Conexión correcta."
+                    else:
+                        lineas = (resultado.stderr or resultado.stdout or "").strip().splitlines()
+                        mensaje = lineas[-1] if lineas else f"Falló (código {resultado.returncode})."
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    mensaje = str(error)
+                GLib.idle_add(estado_prueba.set_text, mensaje)
+            threading.Thread(target=trabajo, daemon=True).start()
+
+        probar.connect("clicked", probar_conexion)
+
+        def validar(*_):
+            guardar.set_sensitive(bool(host.get_text().strip()))
+        host.connect("changed", validar)
+        validar()
+
+        caja.show_all()
+        respuesta = dialogo.run()
+        if respuesta == Gtk.ResponseType.OK:
+            try:
+                dato = normalizar_maquina({
+                    "nombre": nombre.get_text(), "host": host.get_text(),
+                    "usuario": usuario.get_text(), "puerto": puerto.get_text(),
+                    "clave": clave.get_text()}, base)
+            except ValueError as error:
+                self.avisar(str(error), malo=True)
+            else:
+                equipos = leer_maquinas()
+                if maquina:
+                    for indice, existente in enumerate(equipos):
+                        if existente.get("id") == maquina.get("id"):
+                            equipos[indice] = dato
+                            break
+                    else:
+                        equipos.append(dato)
+                else:
+                    equipos.append(dato)
+                guardar_maquinas(equipos)
+                self.recargar_equipos()
+                self.avisar("Equipo guardado.")
+        dialogo.destroy()
+
+    def _pintar_rail_equipos(self):
+        if not hasattr(self, "rail_equipos_lista"):
+            return
+        for hijo in self.rail_equipos_lista.get_children():
+            hijo.destroy()
+        if not self.maquinas:
+            self.rail_equipos.hide()
+            return
+        self.rail_equipos_titulo.set_label(f"EQUIPOS · {len(self.maquinas)}")
+        for maquina in self.maquinas[:4]:
+            fila = Gtk.Button()
+            fila.set_relief(Gtk.ReliefStyle.NONE)
+            con_estilo(fila, "rail-tarea")
+            linea = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            punto = Gtk.Label()
+            punto.set_markup("<span foreground='#9dc08b' size='small'>●</span>")
+            linea.pack_start(punto, False, False, 0)
+            texto = Gtk.Label(label=maquina.get("nombre", ""))
+            texto.set_xalign(0)
+            texto.set_ellipsize(Pango.EllipsizeMode.END)
+            texto.set_max_width_chars(14)
+            linea.pack_start(texto, True, True, 0)
+            fila.add(linea)
+            fila.set_tooltip_text(f"{self._destino_equipo(maquina)}\nClic para abrir un terminal SSH")
+            fila.connect("clicked", lambda _b, m=maquina: self._abrir_ssh(m))
+            self.rail_equipos_lista.pack_start(fila, False, False, 0)
+        self.rail_equipos.show()
+        for hijo in self.rail_equipos.get_children():
+            hijo.show_all()
+
     # ── estado y avisos ─────────────────────────────────────
     def abrir_personalizar(self):
         if self._dialogo_personalizar is not None:
@@ -3027,7 +3644,7 @@ class Aplicacion(Gtk.Application):
         self.activate()
         ventana = self.props.active_window
         if ventana:
-            if vista in {"terminal", "tareas", "ia", "opencode"}:
+            if vista in {"terminal", "tareas", "ia", "opencode", "equipos"}:
                 ventana.ir(vista)
             if enfoque:
                 ventana.alternar_completo(True)

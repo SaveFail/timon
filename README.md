@@ -31,6 +31,10 @@ navegador, sin Electron y sin servidores de por medio.
   prompt). Se tachan al cerrarlas y todo se guarda en `data/tareas.json`.
 - **OpenCode**: lista las conversaciones del servidor local y las abre en una
   pestaña con `opencode --session`.
+- **Equipos por SSH**: guarda tus máquinas (host, usuario, puerto y clave),
+  importa los `Host` de `~/.ssh/config`, abre una terminal en cada una y lista,
+  crea o retoma sus **sesiones tmux** desde la misma ventana. Nada de contraseñas
+  guardadas: usa tus claves y tu agente SSH.
 - **IA local**: chat con los modelos de Ollama, en streaming. Las respuestas con
   viñetas se convierten en tareas con un botón.
 - **Dictado local**: graba con el micrófono y transcribe con Whisper; el texto
@@ -47,8 +51,8 @@ navegador, sin Electron y sin servidores de por medio.
 
 ## Ventajas
 
-- **Una sola ventana**: terminal real, tareas con progreso, IA local y sesiones
-  de OpenCode, sin navegador ni cambios de aplicación.
+- **Una sola ventana**: terminal real, tareas con progreso, IA local, sesiones
+  de OpenCode y equipos remotos por SSH, sin navegador ni cambios de aplicación.
 - **Ligera**: unos 100 MB de RAM; sin Electron ni servidor web.
 - **Local**: la IA en Ollama, el dictado en Whisper y las tareas en un JSON tuyo.
   Sin cuenta, sin nube, sin telemetría.
@@ -100,6 +104,7 @@ cd timon
 ```bash
 timon            # abre la aplicación de escritorio
 timon terminal   # abre directo en terminal a pantalla completa
+timon equipos    # abre la vista de equipos por SSH
 timon estado     # dependencias, servicios y memoria
 timon parar      # la cierra
 ```
@@ -118,7 +123,7 @@ Requisitos, IA local, dictado, cada pantalla explicada y solución de problemas:
 | `Ctrl` + `Shift` + `D` | Dos terminales juntas (dividir o volver a pestañas) |
 | `Ctrl` + `B` | Ocultar o mostrar la barra lateral |
 | `Ctrl` + `Shift` + `F` o `F11` | Pantalla completa (entrar o salir) |
-| `Alt` + `1…4` | Terminal, Tareas, IA, OpenCode |
+| `Alt` + `1…5` | Terminal, Tareas, IA, OpenCode, Equipos |
 | `Ctrl` + `Page Up/Down` | Cambiar de pestaña |
 | `Alt` + `←/→` | Cambiar de pestaña (también a pantalla completa) |
 
@@ -188,11 +193,32 @@ carpeta, el modelo y el progreso de sus `todowrite`. **Abrir** las lanza con
 `opencode --session`. Se refresca al entrar y cada 30 segundos mientras esa vista
 está abierta.
 
-Para que esa lista no se duplique en el CLI, `~/.config/opencode/cli.json` queda
-con la barra lateral oculta y las **pestañas de sesión desactivadas**
-(`"tabs": {"mode": "off"}`). Si algún día quieres recuperar las pestañas del CLI,
-pon `"mode": "auto"` (hay una copia del archivo anterior al lado,
-`cli.json.bak-timon-*`).
+Para que esa lista no se duplique dentro del CLI, la barra lateral de OpenCode y
+las pestañas de sesión se dejan en **automático** (`"session": {"sidebar": "auto"}`
+y `"tabs": {"mode": "auto"}` en `~/.config/opencode/cli.json`). Es una preferencia
+del usuario: no las ocultes ni las desactives.
+
+## Equipos por SSH
+
+La vista **Equipos** convierte a Timón en una cabina para varias máquinas:
+
+- **Añadir equipo** pide nombre, host o IP, usuario, puerto y, si hace falta, la
+  clave privada. También puedes **Importar `~/.ssh/config`**: trae los `Host` que
+  ya usas en la terminal, con su `HostName`, `User`, `Port` e `IdentityFile`.
+- **Probar conexión** comprueba la clave en segundo plano sin abrir ventanas.
+- **Terminal** abre una pestaña VTE con `ssh` interactivo en ese equipo. Si el
+  servidor pide contraseña, se escribe ahí mismo.
+- **Sesiones tmux** consulta `tmux list-sessions` por SSH y muestra cada sesión
+  con sus ventanas y si está en uso. **Enganchar** entra con
+  `tmux new-session -A -s <sesión>`: si existe, se retoma donde estaba.
+- Escribe un nombre y pulsa **Abrir tmux** para crear una sesión nueva (o
+  retomar la que tenga ese nombre) y así dejar un CLI remoto vivo aunque cierres
+  Timón: al volver, la sesión sigue allí.
+
+Los equipos se guardan en `data/maquinas.json`. **No se guardan contraseñas**:
+solo host, usuario, puerto y ruta de clave; la autenticación la resuelven `ssh`,
+tu agente y `~/.ssh`. En la barra lateral aparece un acceso rápido **EQUIPOS** con
+las primeras cuatro máquinas; un clic abre su terminal.
 
 ## IA local: DeepSeek sin censura y modo tareas
 
@@ -245,6 +271,7 @@ La versión web, si se abre con `timon web`, sí usa el navegador.
   usa la versión web, así que las tareas se comparten.
 - `data/config.json`: apariencia, tipografías, barra y distribución.
 - `data/decisiones.json`: preguntas pendientes que alimentan el aviso.
+- `data/maquinas.json`: equipos SSH (host, usuario, puerto y clave; sin contraseñas).
 - Las grabaciones de dictado van a un archivo temporal que se borra al
   transcribir.
 
@@ -284,7 +311,7 @@ local; el dictado, con `pw-record`/`arecord` y `whisper-ctranslate2`.
 python3 pruebas-native.py
 ```
 
-Ahora mismo pasan 21 de 21 en las dos.
+Ahora mismo pasan 21 de 21 en las pruebas de humo y 39 de 39 en la parte nativa.
 
 ## Licencia
 
